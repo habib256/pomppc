@@ -254,8 +254,8 @@ lancée, aucun fichier suivi par git touché, `.run/tiger.lock` intact. Le dép�
 - **Hors dépôt** : `~/src/qemu-{smc-run,11-verif,next,ref-0510,ret-bs,smc-bs,son}` supprimés (cités nulle part).
 - **`dist/`** : paquets 0.4 et 0.4.1 supprimés (ils sont sur GitHub). **`.run/`** : 131 journaux et archives d'avant le
   05/11 supprimés, sauf ceux que la doc cite.
-- **Espace libre inchangé sur le moment** (22,9 Gio) : les instantanés locaux de Time Machine retiennent les blocs.
-  macOS les purge seul sous 24 h ; `tmutil deletelocalsnapshots /` le fait tout de suite (pas fait, non demandé).
+- **Espace libre : de 22,9 à 136,5 Gio** [A], une fois les 18 instantanés locaux de Time Machine supprimés par
+  `tmutil deletelocalsnapshots /` (demande de l'utilisateur) : ils retenaient les blocs, `df` ne bougeait pas avant.
 
 ### État du 05/11/2026, 23 h 30
 
