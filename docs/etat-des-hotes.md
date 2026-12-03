@@ -240,7 +240,24 @@ sont fondus dans la liste de la section 2. Le détail est dans les journaux cit�
   tour avec preuve d'image vert, identique à la référence d'alors (0,00 %), non reproduit ; un
   premier essai avait gelé au lancement (aucune image GL).
 
-## 3. Mac M4 : état au 05/11/2026, 23 h 30 (0.4.2 publiée, quotidienne arrêtée proprement, plugin `20261105-ws-scissor`, STPATCH abandonné)
+## 3. Mac M4 : état au 03/12/2026, 20 h 24 (ménage du disque ; pour le reste, état du 05/11 : 0.4.2 publiée, quotidienne arrêtée proprement, plugin `20261105-ws-scissor`, STPATCH abandonné)
+
+**Ménage du 03/12, demande de l'utilisateur (disque du Mac plein à 95 %), chaque suppression validée par lui.** Aucune VM
+lancée, aucun fichier suivi par git touché, `.run/tiger.lock` intact. Le dépôt passe de 188 à 70 Gio apparents.
+- **Supprimés dans `disks/`** : `tiger-cold-proof-0211.qcow2` et `-smp1`, les bases d'endurance
+  `tiger-endurance-m4-1011-2710`, `-qe-2910` et `-qed-2910` (`docs/endurance.md` les cite encore comme provenance : ces
+  campagnes ne se rejouent plus à l'identique), `tiger-dev-m4-1011-parite.raw`.
+- **Supprimées dans `bench/`** : les deux copies du disque de `bench/tcg/ab/m4-d3-disque-0411/disques/` (`avant`, `actuel`).
+  `provenance.json` et `pilotage/` restent. Un A/B sur copie isolée demande désormais un nouveau clone de la quotidienne.
+- **Restent** : `tiger.qcow2`, `os9.qcow2`, `tiger-dev-m4-1011.raw`, `tiger-dev.raw`, `tiger-endurance.qcow2`,
+  `tiger-endurance-m4-ombre-0111n.qcow2` et ses surcouches de `.run/endurance/`.
+- **Hors dépôt** : `~/src/qemu-{smc-run,11-verif,next,ref-0510,ret-bs,smc-bs,son}` supprimés (cités nulle part).
+- **`dist/`** : paquets 0.4 et 0.4.1 supprimés (ils sont sur GitHub). **`.run/`** : 131 journaux et archives d'avant le
+  05/11 supprimés, sauf ceux que la doc cite.
+- **Espace libre inchangé sur le moment** (22,9 Gio) : les instantanés locaux de Time Machine retiennent les blocs.
+  macOS les purge seul sous 24 h ; `tmutil deletelocalsnapshots /` le fait tout de suite (pas fait, non demandé).
+
+### État du 05/11/2026, 23 h 30
 
 **0.4.2 publiée le 05/11 vers 23 h 15** (demande de l'utilisateur), tag `0.4.2` sur `1ddc6a0`, Release « Latest » :
 AppImage et zip Windows par la CI (toutes vertes), `.dmg`, archive et CD invité déposés depuis le M4.
