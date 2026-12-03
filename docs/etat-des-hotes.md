@@ -240,7 +240,7 @@ sont fondus dans la liste de la section 2. Le détail est dans les journaux cit�
   tour avec preuve d'image vert, identique à la référence d'alors (0,00 %), non reproduit ; un
   premier essai avait gelé au lancement (aucune image GL).
 
-## 3. Mac M4 : état au 03/12/2026, 20 h 24 (ménage du disque ; pour le reste, état du 05/11 : 0.4.2 publiée, quotidienne arrêtée proprement, plugin `20261105-ws-scissor`, STPATCH abandonné)
+## 3. Mac M4 : état au 03/12/2026, 21 h 00 (ménage du disque ; pour le reste, état du 05/11 : 0.4.2 publiée, quotidienne arrêtée proprement, plugin `20261105-ws-scissor`, STPATCH abandonné)
 
 **Ménage du 03/12, demande de l'utilisateur (disque du Mac plein à 95 %), chaque suppression validée par lui.** Aucune VM
 lancée, aucun fichier suivi par git touché, `.run/tiger.lock` intact. Le dépôt passe de 188 à 70 Gio apparents.
@@ -252,9 +252,17 @@ lancée, aucun fichier suivi par git touché, `.run/tiger.lock` intact. Le dép�
 - **Restent** : `tiger.qcow2`, `os9.qcow2`, `tiger-dev-m4-1011.raw`, `tiger-dev.raw`, `tiger-endurance.qcow2`,
   `tiger-endurance-m4-ombre-0111n.qcow2` et ses surcouches de `.run/endurance/`.
 - **Hors dépôt** : `~/src/qemu-{smc-run,11-verif,next,ref-0510,ret-bs,smc-bs,son}` supprimés (cités nulle part).
+- **Arbres QEMU, second passage (21 h)** : il ne reste dans `~/src` que `qemu` (quotidien), `qemu-rel04` et `qemu-venv`
+  (publication). Supprimés à la demande de l'utilisateur : `qemu-{endurance,smc,vit}` (worktrees orphelins),
+  `qemu-{fp,ret,tcg,tcg19,tbfp}` (9.2.0, commits = `tcg/0001`-`0008`, `0015`, `0016`), `qemu-{glsl,gpucopy,release}`,
+  `qemu-9.2.0`, `qemu-arm64` et `qemu-arm64-mut`. Diffs non commités sauvés dans `bench/arbres-qemu-0312/` (local).
+  **Conséquence** : les scripts qui les prennent par défaut demandent `QEMU_BIN`/`QEMU_SRC` ou une reconstruction depuis
+  `patches/` : preuves de `tools/tcg/` (`fpproof.sh`, `retproof.sh`, `vfpproof.sh`, `m4-fpk-mut.sh`,
+  `m4-serie-0031-0035-proofs.sh`…), `tools/matrice/ab-copie-gpu.sh`, et `package_release_macos.sh` sans `QEMU_SRC`
+  (défaut `~/src/qemu-release` ; la recette utilise `qemu-rel04`).
 - **`dist/`** : paquets 0.4 et 0.4.1 supprimés (ils sont sur GitHub). **`.run/`** : 131 journaux et archives d'avant le
   05/11 supprimés, sauf ceux que la doc cite.
-- **Espace libre : de 22,9 à 136,5 Gio** [A], une fois les 18 instantanés locaux de Time Machine supprimés par
+- **Espace libre : de 22,9 à 145,7 Gio** [A], une fois les 18 instantanés locaux de Time Machine supprimés par
   `tmutil deletelocalsnapshots /` (demande de l'utilisateur) : ils retenaient les blocs, `df` ne bougeait pas avant.
 
 ### État du 05/11/2026, 23 h 30
