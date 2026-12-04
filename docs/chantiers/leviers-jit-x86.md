@@ -52,3 +52,72 @@ Les points 2 et 6 relèvent de [`alleger-plugin.md`](alleger-plugin.md), le poin
    fenêtre posée au niveau d'avant.
 7. Les « sans traduction » de `x-ret-verify` en fin de session (`tcg-g4.md` §44) : peut-être
    parents de la rafale « sans PTE » de `tcg/0061` (§45, non reproduite).
+
+## Campagne du 04/12 : x8 (`tcg/0060`) + `x-dbat-lite` (`tcg/0063`), QEMU 11.1.4 (PC)
+
+État au 04/12/2026, 22 h 30 : **candidat, pas allumé**. Ni `tcg/0060` ni `tcg/0063` ne sont nommés dans
+`build_qemu_qfb.sh` (empreinte inchangée).
+
+Binaire : `~/src/qemu-lev/build` (11.1.4 + série + `tcg/0060`-`0063`, -O2, leviers éteints par défaut,
+350 tests OK). Quatre bras : `ref` (aucun levier), `x8` (`x-jc-clear-exact=on,x-jc-page-bits=8`), `lite`
+(`x-dbat-lite=on`), `x8lite` (les deux). Trois parties par bras, entrelacées, hôte au repos
+(`chargehote.py attendre` avant chaque partie), sans vidage.
+
+**Vitesse** [A] (mesure sur l'hôte, `bench/tcg/ab/lev-0412-ab/bilan.txt` et `lev-0412-ab-cmr/bilan.txt` ;
+médiane en ms/image, écart au bras `ref`) :
+
+| Jeu | ref | x8 | lite | x8lite | Plages ref / x8lite |
+|---|---|---|---|---|---|
+| mb-fen | 9,56 | 9,21 (−3,6 %) | 8,78 (−8,1 %) | 8,71 (**−8,8 %**) | 9,34..9,59 / 8,71..8,76 : disjointes |
+| zen-fen | 4,91 | 4,82 (−1,8 %) | 4,86 (−1,0 %) | 4,69 (**−4,5 %**) | 4,86..4,92 / 4,66..4,74 : disjointes |
+| d3-fen | 84,2 | 83,3 (−1,1 %) | 84,7 (+0,5 %) | 83,0 (−1,4 %) | confondues (dispersion de ref 6,3 %) |
+| ut-fen | 42,4 | 40,8 (−3,8 %) | 44,0 (+3,6 %) | 42,6 (+0,5 %) | confondues (dispersion 7 à 10 %) |
+| cmr-pe | 85,1 | 85,9 (+0,9 %) | 82,3 (−3,3 %) | 77,9 (−8,5 %) | 81,96..85,26 / 77,45..80,44 : **voir la réserve** |
+
+Ce qui est prouvé : les deux leviers ensemble gagnent sur mb et zen. Ce qui ne l'est pas : d3 et ut (aucun
+écart ne sort de la dispersion ; `lite` seul sur ut redonne le +3,6 % du 01/11, sans plus de preuve), et cmr.
+
+**Réserve sur cmr** [F]. Les bras n'ont pas suivi le même parcours avant la course (`frames.csv` de chaque partie) :
+
+| Bras | Course atteinte | Image de la fenêtre | Pauses de chargement |
+|---|---|---|---|
+| `lite`, `x8lite` (6 parties sur 6) | 176 s | 23 600-24 700 | 65 s, 130 s |
+| `ref`, `x8` (6 parties sur 6) | 329 à 470 s | 36 800-51 700 | rafale de 85 à 102 s, puis deux chargements (175-320 s et 283-424 s) |
+| binaire rapide 11.1.4 (`v1114-rapide-cmr-0412`) | 176 s | 23 700-25 700 | 66 s, 130 s |
+| référence -O2 de `~/src/qemu` (`rec1114-ref-pe-0412`, 1 partie) | ~210 s | 26 900 | 66 s, 168-175 s |
+
+La fenêtre retenue remplit le critère « en course » (`SOMMETS_COURSE`) dans tous les bras, mais sans
+`x-dbat-lite` le binaire de `~/src/qemu-lev` passe par un chargement de plus (touche perdue et relance, ou
+course relancée : non regardé). Les bras ne mesurent donc pas forcément la même course, et le témoin de
+`qemu-lev` ne se comporte pas comme la référence de `~/src/qemu`. Tranché par : un `ref` et un `x8lite` rejoués
+avec `MATAB_VIDAGE=1` et `MATRICE_CMR_CAPTURES` (preuve d'image), et surtout l'A/B rapide contre rapide.
+
+**Vérificateurs** (`TLBPVERIFY=16 RETVERIFY=1`, les deux leviers allumés sauf mention) :
+
+| Session | `x-ret-verify` | `x-tlb-precise-verify` |
+|---|---|---|
+| mb, zen en fenêtre (`lev-0412-verif`) | 0 divergence | 7,8 G accès retraduits, **0 divergence** |
+| cmr, **témoin sans levier** (`lev-0412-verif-cmr/v0-1`) | 0 divergence | 20,6 G accès, **2 831 « sans PTE »** (1 860 + 971), 0 « autre page » |
+| cmr, leviers (`lev-0412-verif-cmr/v-1`) | 0 divergence | 18,4 G accès, **13 551 « sans PTE »** (8 568 + 4 983), 0 « autre page » |
+
+[F] Les signalements « sans PTE » sont ceux de `tcg-g4.md` §45 (pages d'identité du noyau `0x2b7000`-`0x2e9000`,
+`idx 1`, `sr 0x60000000`, entrée du TLB = ea, plus de traduction). Le témoin en a aussi : ils ne viennent pas des
+leviers, et ils touchent donc `x-tlb-precise`, allumé par défaut. Le rapport de 4,8 entre les deux sessions ne
+prouve rien (une session chacune). **Aucune des deux n'a atteint la course en 903 s** : la course n'a jamais été
+vue sous vérificateurs. Tranché par : une trace ordonnée des écritures de PTE et des invalidations sur les deux
+vCPU autour d'une rafale (même piste que `tcg-zone-froide-arm64.md`).
+
+Panique de délai de verrou du 01/11 (point 2 de la fiche) : **non reproduite**, ni dans le témoin ni avec les
+leviers ; l'invité n'a pas de `/Library/Logs/panic.log`. Cela n'innocente pas `tcg/0063` : une session par bras.
+
+**Reste avant de trancher** (règle de fermeture : preuve, cinq jeux, aucun en perte) :
+
+1. cmr : même parcours dans les deux bras, avec preuve d'image (réserve ci-dessus).
+2. Vérificateurs avec leviers sur ut et d3 (seuls mb et zen sont joués), et cmr jusqu'à la course
+   (`MATRICE_DELAI_SCENE` allongé), témoin compris.
+3. ut et d3 sur 6 parties : 3 ne séparent rien avec 6 à 10 % de dispersion.
+4. A/B **rapide contre rapide** : construire le rapide dans `~/src/qemu-lev` (PGO), sans nommer les patches
+   dans `build_qemu_qfb.sh` tant que la preuve n'est pas faite (l'empreinte changerait, la quotidienne perdrait
+   `build-fast`).
+5. Comprendre ou borner les « sans PTE » de cmr : ils sont déjà là sans les leviers.
+
