@@ -381,10 +381,10 @@ index 0b83217..13eb965 100644
  DEF_HELPER_FLAGS_1(exit_atomic, TCG_CALL_NO_WG, noreturn, env)
  
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index 328d96a..7e1933d 100644
+index ea82579..fe4434a 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
-@@ -636,3 +636,44 @@ void tcg_flush_jmp_cache(CPUState *cpu)
+@@ -635,3 +635,44 @@ void tcg_flush_jmp_cache(CPUState *cpu)
          qatomic_set(&jc->array[i].tb, NULL);
      }
  }
@@ -653,7 +653,7 @@ index 9853b7b..f546fba 100644
       * AltiVec vaddfp/vsubfp/vmaddfp/vnmsubfp: the four lanes at once on the
       * host FPU when softfloat's hardfloat path would take each of them
 diff --git a/target/ppc/translate.c b/target/ppc/translate.c
-index 914b4b5..dd89f90 100644
+index 2c1d1d8..b968147 100644
 --- a/target/ppc/translate.c
 +++ b/target/ppc/translate.c
 @@ -188,6 +188,7 @@ struct DisasContext {

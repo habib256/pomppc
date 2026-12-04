@@ -9,6 +9,7 @@ Chemins relatifs à la racine du dépôt. Les chantiers ouverts : `docs/chantier
 | Vitesse sur le PC x86-64 (profils, leviers, chiffres) | `docs/vitesse-doom3-x86.md`, `docs/binaire-rapide-x86.md` (PGO, empreinte de la série) |
 | Parité et vitesse sur le M4 | `docs/parite-m4-2510.md`, `docs/parite-arm64-0031-0035.md`, `docs/jit-m4-2026-10-05.md`, `docs/profil-m4-0211.md`, `docs/tcg-zone-froide-arm64.md`, `docs/re/ut-attente-m4.md`, `docs/etat-des-hotes.md` §3 |
 | Allègement du plugin de l'invité | `docs/plugin-allegement.md`, `docs/d3-plugin-x86.md`, `docs/plugin-stpatch.md` (prototype de deltas cull/stencil) |
+| Base QEMU : passage de 11.1.2 à 11.1.4 (04/12/2026), correctifs amont, preuves, marche à suivre sur le M4 | [`docs/qemu-11.1.4.md`](qemu-11.1.4.md) ; série et portages : `patches/README.md` |
 | Processeur émulé : relevés, patches, A/B | `docs/tcg-g4.md`, `docs/flottant-rapide.md`, `docs/ppc32-mttcg.md`, `docs/anatomie-ppc32.md`, `docs/smp-coeurs.md` |
 | Matrice de jeux (A3) : lancer, preuves, références, pièges | `docs/matrice-jeux.md` |
 | Banc d'endurance, gels et épreuves de fiabilité | `docs/endurance.md`, `docs/gel-doom3-baddisplay.md`, `docs/epreuve-gpu-bloque.md`, `docs/metrologie-boot.md` |

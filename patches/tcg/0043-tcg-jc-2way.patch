@@ -211,7 +211,7 @@ diff --git a/accel/tcg/tcg-all.c b/accel/tcg/tcg-all.c
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
-@@ -626,6 +626,7 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
+@@ -625,6 +625,7 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
  /* POMPPC tcg/0011: size of the jump cache (x-jc-bits), see tb-jmp-cache.h */
  unsigned tb_jmp_cache_bits = TB_JMP_CACHE_BITS;
  bool tb_jmp_cache_word;

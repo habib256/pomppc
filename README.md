@@ -313,11 +313,13 @@ What's known and what isn't, in French: [docs/publier-windows.md](docs/publier-w
 
 ## Building from source
 
-Works on macOS (Apple Silicon) and Linux x86-64. QEMU 11.1.2 is cloned from upstream and patched;
-nothing is fetched from third-party forks.
+Works on macOS (Apple Silicon) and Linux x86-64. QEMU 11.1.4 (`POMPPC_QEMU_VERSION` in `config.env`)
+is cloned from upstream and patched; nothing is fetched from third-party forks. The base moved from
+11.1.2 to 11.1.4 on 4 December 2026, proven so far on the Linux PC only
+([docs/qemu-11.1.4.md](docs/qemu-11.1.4.md), in French).
 
 ```bash
-./scripts/build_qemu_qfb.sh        # clones QEMU v11.1.2 into ~/src/qemu, applies patches/,
+./scripts/build_qemu_qfb.sh        # clones QEMU v11.1.4 into ~/src/qemu, applies patches/,
                                    # builds, then probes the binary for each capability
 cd frontend && ./setup.sh && cmake -S . -B build && cmake --build build -j   # front end
 ./tests/run-all.sh                 # test harness (--slow adds QEMU smoke tests up to Open Firmware)
@@ -343,7 +345,7 @@ settings), which `run_tiger.sh` then prefers
 
 ## How it works
 
-- **QEMU 11.1.2 + patches** (`patches/`, applied by `scripts/build_qemu_qfb.sh`): SMP for `mac99`,
+- **QEMU 11.1.4 + patches** (`patches/`, applied by `scripts/build_qemu_qfb.sh`): SMP for `mac99`,
   the Screamer (AWACS) sound device, the `qfb-pci` paravirtual framebuffer, the `qgpu-pci`
   paravirtual GPU, a fast FPU mode that hands PowerPC floating point to the host FPU with
   bit-identical results, and a series of TCG speed-ups for the G4 (`patches/README.md`).

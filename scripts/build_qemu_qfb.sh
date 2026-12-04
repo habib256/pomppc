@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (c) 2026 VERHILLE Arnaud
-# build_qemu_qfb.sh — reconstruit LE binaire de référence de POMPPC : QEMU 11.1.2 +
+# build_qemu_qfb.sh — reconstruit LE binaire de référence de POMPPC : QEMU 11.1.4 +
 #
 #   • le device audio « screamer » (AWACS PowerMac)  — patches/screamer/
 #   • le device paravirtuel « qfb-pci »              — patches/qfb/
@@ -221,7 +221,7 @@ if ! grep -q "define GPIO_RESET_CPU1" hw/misc/macio/gpio.c; then
     git checkout -- hw/misc/macio/gpio.c hw/ppc/mac_newworld.c hw/intc/openpic.c
   fi
   echo "▶ patch SMP mac99"
-  # --fuzz=0 : cette série s'applique exactement sur v11.1.2 (aucun décalage).
+  # --fuzz=0 : cette série s'applique exactement sur v11.1.4 (aucun décalage).
   # Un fuzz toléré, c'est un hunk posé ailleurs qu'à sa place, et la seule
   # trace serait un bug de timing dans l'invité.
   patch_strict "$ROOT/patches/smp-mac99/qemu-mac99-cpus-v2.patch" --fuzz=0

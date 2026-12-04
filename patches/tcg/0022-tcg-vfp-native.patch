@@ -209,7 +209,7 @@ index fce756b..f5fcfc3 100644
  DEF_HELPER_4(LXVL, void, env, tl, vsr, tl)
  DEF_HELPER_4(LXVLL, void, env, tl, vsr, tl)
 diff --git a/target/ppc/int_helper.c b/target/ppc/int_helper.c
-index 4afc7c6..c7ee168 100644
+index cbe2e5c..38f1c80 100644
 --- a/target/ppc/int_helper.c
 +++ b/target/ppc/int_helper.c
 @@ -776,6 +776,101 @@ VARITHFPFMA(maddfp, 0);
@@ -315,7 +315,7 @@ index 4afc7c6..c7ee168 100644
      {                                                                   \
          type result = (type)a->element[i] op (type)b->element[i];       \
 diff --git a/target/ppc/translate.c b/target/ppc/translate.c
-index 25631aa..e2c7caa 100644
+index 2554204..4e86869 100644
 --- a/target/ppc/translate.c
 +++ b/target/ppc/translate.c
 @@ -176,6 +176,8 @@ struct DisasContext {
@@ -450,7 +450,7 @@ index a9c41d8..039d906 100644
  #define TCG_TARGET_HAS_v64              1
  #define TCG_TARGET_HAS_v128             1
 diff --git a/tcg/aarch64/tcg-target.c.inc b/tcg/aarch64/tcg-target.c.inc
-index ee37c2d..3d8acfa 100644
+index ee37c2d..b222071 100644
 --- a/tcg/aarch64/tcg-target.c.inc
 +++ b/tcg/aarch64/tcg-target.c.inc
 @@ -2238,6 +2238,184 @@ static bool tcg_out_ppc_fp32_slow_path(TCGContext *s, TCGLabelQemuLdst *l)
@@ -639,10 +639,10 @@ index ee37c2d..3d8acfa 100644
      .base.static_constraint = C_O1_I1(r, r),
      .out = tgen_qemu_ld,
 diff --git a/tcg/optimize.c b/tcg/optimize.c
-index 2a9c1c0..fa2a1ac 100644
+index 757f53b..c3ed905 100644
 --- a/tcg/optimize.c
 +++ b/tcg/optimize.c
-@@ -3227,6 +3227,15 @@ void tcg_optimize(TCGContext *s)
+@@ -3236,6 +3236,15 @@ void tcg_optimize(TCGContext *s)
              remove_mem_copy_all(&ctx);
              done = finish_folding(&ctx, op);
              break;

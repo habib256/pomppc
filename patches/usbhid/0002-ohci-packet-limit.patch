@@ -1,5 +1,5 @@
 diff --git a/hw/usb/hcd-ohci.c b/hw/usb/hcd-ohci.c
-index c4a9741..cc25dbd 100644
+index 03e923d..238f4aa 100644
 --- a/hw/usb/hcd-ohci.c
 +++ b/hw/usb/hcd-ohci.c
 @@ -43,6 +43,16 @@
@@ -19,7 +19,7 @@ index c4a9741..cc25dbd 100644
  
  static int64_t usb_frame_time;
  static int64_t usb_bit_time;
-@@ -1176,7 +1186,7 @@ static int ohci_service_ed_list(OHCIState *ohci, uint32_t head)
+@@ -1189,7 +1199,7 @@ static int ohci_service_ed_list(OHCIState *ohci, uint32_t head)
                  }
              }
  

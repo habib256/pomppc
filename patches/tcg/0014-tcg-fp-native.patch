@@ -272,7 +272,7 @@ index 72f94f8..96aee7d 100644
 +
  #endif /* PPC_INTERNAL_H */
 diff --git a/target/ppc/translate.c b/target/ppc/translate.c
-index 382c2f4..b280f02 100644
+index 6cd16a7..37d49cd 100644
 --- a/target/ppc/translate.c
 +++ b/target/ppc/translate.c
 @@ -189,6 +189,7 @@ struct DisasContext {
@@ -841,10 +841,10 @@ index cc9c2a5..5fa8e5c 100644
      case INDEX_op_sub_vec:
      case INDEX_op_mul_vec:
 diff --git a/tcg/optimize.c b/tcg/optimize.c
-index 2dc6e32..2a9c1c0 100644
+index cc5488a..757f53b 100644
 --- a/tcg/optimize.c
 +++ b/tcg/optimize.c
-@@ -3218,6 +3218,15 @@ void tcg_optimize(TCGContext *s)
+@@ -3227,6 +3227,15 @@ void tcg_optimize(TCGContext *s)
          case INDEX_op_qemu_st2:
              done = fold_qemu_st(&ctx, op);
              break;

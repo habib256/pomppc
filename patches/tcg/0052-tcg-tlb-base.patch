@@ -201,7 +201,7 @@ index 4fa793f..e9d2191 100644
  static bool vmxv_atexit;
  
 diff --git a/target/ppc/translate.c b/target/ppc/translate.c
-index 93a165a..b11debb 100644
+index 75777b0..f55cf9d 100644
 --- a/target/ppc/translate.c
 +++ b/target/ppc/translate.c
 @@ -222,6 +222,13 @@ struct DisasContext {
@@ -601,10 +601,10 @@ index 16ee116..5bb1cf0 100644
      case INDEX_op_add_vec:
      case INDEX_op_sub_vec:
 diff --git a/tcg/optimize.c b/tcg/optimize.c
-index fa2a1ac..da06ecf 100644
+index c3ed905..13cafc6 100644
 --- a/tcg/optimize.c
 +++ b/tcg/optimize.c
-@@ -3218,6 +3218,10 @@ void tcg_optimize(TCGContext *s)
+@@ -3227,6 +3227,10 @@ void tcg_optimize(TCGContext *s)
          case INDEX_op_qemu_st2:
              done = fold_qemu_st(&ctx, op);
              break;

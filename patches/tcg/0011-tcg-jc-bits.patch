@@ -178,10 +178,10 @@ index 6e4d208..d119644 100644
          tcg_get_jit_addr, tcg_set_jit_addr, NULL, NULL);
      object_class_property_set_description(oc, "x-jit-addr",
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
-index 7e1933d..3b09ef8 100644
+index fe4434a..dc2ff8b 100644
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
-@@ -623,6 +623,10 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
+@@ -622,6 +622,10 @@ void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
   * Called by generic code at e.g. cpu reset after cpu creation,
   * therefore we must be prepared to allocate the jump cache.
   */
@@ -192,7 +192,7 @@ index 7e1933d..3b09ef8 100644
  void tcg_flush_jmp_cache(CPUState *cpu)
  {
      CPUJumpCache *jc = cpu->tb_jmp_cache;
-@@ -660,6 +664,7 @@ void tcg_flush_jmp_cache_idx(CPUState *cpu, MMUIdxMap idxmap)
+@@ -659,6 +663,7 @@ void tcg_flush_jmp_cache_idx(CPUState *cpu, MMUIdxMap idxmap)
          }
          n = jc->log_n[k];
          if (n > TB_JMP_IDX_LOG) {

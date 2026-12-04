@@ -1,7 +1,7 @@
 diff --git a/include/tcg/tcg.h b/include/tcg/tcg.h
 --- a/include/tcg/tcg.h
 +++ b/include/tcg/tcg.h
-@@ -390,6 +390,13 @@
+@@ -396,6 +396,13 @@
  
      TCGLabel *exitreq_label;
      /*
@@ -89,7 +89,7 @@ diff --git a/accel/tcg/internal-common.h b/accel/tcg/internal-common.h
 diff --git a/accel/tcg/tcg-all.c b/accel/tcg/tcg-all.c
 --- a/accel/tcg/tcg-all.c
 +++ b/accel/tcg/tcg-all.c
-@@ -339,6 +339,33 @@
+@@ -380,6 +380,33 @@
      tb_jmp_cache_2way = value;
  }
  
@@ -123,7 +123,7 @@ diff --git a/accel/tcg/tcg-all.c b/accel/tcg/tcg-all.c
  static bool tcg_get_one_insn_per_tb(Object *obj, Error **errp)
  {
      TCGState *s = TCG_STATE(obj);
-@@ -401,6 +428,14 @@
+@@ -454,6 +481,14 @@
          "Two-way jump cache: slot h then h^1 in the same page group "
          "(POMPPC tcg/0043)");
  
@@ -171,7 +171,7 @@ diff --git a/accel/tcg/translator.c b/accel/tcg/translator.c
 diff --git a/tcg/tcg.c b/tcg/tcg.c
 --- a/tcg/tcg.c
 +++ b/tcg/tcg.c
-@@ -1981,6 +1981,7 @@
+@@ -2008,6 +2008,7 @@
      }
  
      s->nb_ops = 0;
@@ -179,7 +179,7 @@ diff --git a/tcg/tcg.c b/tcg/tcg.c
      s->nb_labels = 0;
      s->current_frame_offset = s->frame_start;
  
-@@ -6731,6 +6732,7 @@
+@@ -6774,6 +6775,7 @@
  
      tcg_out_tb_start(s);
  
@@ -187,7 +187,7 @@ diff --git a/tcg/tcg.c b/tcg/tcg.c
      num_insns = -1;
      s->carry_live = false;
      QTAILQ_FOREACH(op, &s->ops, link) {
-@@ -6812,6 +6814,10 @@
+@@ -6855,6 +6857,10 @@
              tcg_reg_alloc_op(s, op);
              break;
          }
@@ -201,7 +201,7 @@ diff --git a/tcg/tcg.c b/tcg/tcg.c
 diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
-@@ -397,6 +397,10 @@
+@@ -396,6 +396,10 @@
          goto buffer_overflow;
      }
      tb->tc.size = gen_code_size;
@@ -212,7 +212,7 @@ diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
  
      /*
       * For CF_PCREL, attribute all executions of the generated code
-@@ -574,6 +578,40 @@
+@@ -573,6 +577,40 @@
   *
   * Called by softmmu_template.h, with iothread mutex not held.
   */
@@ -253,7 +253,7 @@ diff --git a/accel/tcg/translate-all.c b/accel/tcg/translate-all.c
  void cpu_io_recompile(CPUState *cpu, uintptr_t retaddr)
  {
      TranslationBlock *tb;
-@@ -630,6 +668,8 @@
+@@ -629,6 +667,8 @@
  bool tb_jmp_cache_word;
  bool tb_jmp_cache_2way;         /* POMPPC tcg/0043 */
  bool tb_jmp_cache_bits_frozen;
@@ -350,7 +350,7 @@ diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
  static void rv_start(void)
  {
      if (!qatomic_read(&rv_atexit)) {
-@@ -1413,8 +1458,18 @@
+@@ -1426,8 +1471,18 @@
          goto out_unlock_next;
      }
  
@@ -371,7 +371,7 @@ diff --git a/accel/tcg/cpu-exec.c b/accel/tcg/cpu-exec.c
  
      /* add in TB jmp list */
      tb->jmp_list_next[n] = tb_next->jmp_list_head;
-@@ -1862,6 +1917,17 @@
+@@ -1875,6 +1930,17 @@
      }
  
      tb_jmp_cache_bits_frozen = true;          /* POMPPC tcg/0011 */

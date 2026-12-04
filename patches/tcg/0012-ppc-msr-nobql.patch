@@ -42,10 +42,10 @@ index d3bf4bb..2a5f582 100644
       * AltiVec vaddfp/vsubfp/vmaddfp/vnmsubfp: the four lanes at once on the
       * host FPU when softfloat's hardfloat path would take each of them
 diff --git a/target/ppc/excp_helper.c b/target/ppc/excp_helper.c
-index 6d05b86..047783b 100644
+index 895127f..806c817 100644
 --- a/target/ppc/excp_helper.c
 +++ b/target/ppc/excp_helper.c
-@@ -2295,16 +2295,133 @@ static int ppc_next_unmasked_interrupt(CPUPPCState *env)
+@@ -2297,16 +2297,133 @@ static int ppc_next_unmasked_interrupt(CPUPPCState *env)
   *  - When cs->halted is changed and the CPU has a different interrupt masking
   *    logic in power-saving mode (e.g., POWER7/8/9/10);
   */

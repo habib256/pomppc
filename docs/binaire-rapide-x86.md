@@ -11,6 +11,11 @@ gardé dans `~/src/qemu/build-fast-pgo0111cmr/`) ; `pgo-fast/` contient de nouve
 (`5ad32b79ece3943b`) : le lanceur l'écarte (§5) tant que `build/` et `build-fast/` ne sont pas
 reconstruits** (`etat-des-hotes.md` §2).
 
+**04/12/2026 : la base passe à QEMU 11.1.4** (`docs/qemu-11.1.4.md`), la série est rafraîchie,
+donc son empreinte change encore. Le binaire rapide n'est **pas** encore reconstruit sur 11.1.4 ;
+tant qu'il ne l'est pas, le lanceur écarte un `build-fast/` d'une autre version ou d'une autre
+empreinte (§5) et prend la référence.
+
 ## 1. Pourquoi
 
 La compilation de QEMU est le plus gros levier mesuré sur le PC, sans une ligne de code de
@@ -85,7 +90,7 @@ Sur Linux x86-64 (`scripts/qemu_fast.sh`, appelé avant tout sondage) :
    binaire qui sera lancé ;
 4. écarté ⇒ avertissement et binaire de référence ; avec `QEMU_FAST=1`, refus net.
 
-La bannière dit lequel : `▶ Tiger (QEMU 11.1.2, binaire rapide (PGO, -O3, -march=native)) : …`
+La bannière dit lequel : `▶ Tiger (QEMU <version>, binaire rapide (PGO, -O3, -march=native)) : …`
 (ou `binaire rapide (-O3, -march=native, LTO, sans PGO)`, `binaire de référence`, `binaire
 imposé (QEMU_BIN)`), suivie de `binaire : <chemin>`.
 

@@ -12,12 +12,16 @@ pas publié : il vise la distribution qui le construit.
 
 Une AppImage n'embarque jamais la glibc : **son plancher est celui de la machine de construction**.
 
-| | exigé par QEMU 11.1.2 | bionic (les autres Pommes) | bullseye |
+| | exigé par QEMU 11.1.4 | bionic (les autres Pommes) | bullseye |
 |---|---|---|---|
 | gcc | ≥ 10.4 (`meson.build:330`) | 7 | 10.2, **d'où gcc 11.5 compilé dans l'image** |
 | glib | ≥ 2.66 (`meson.build:1058`) | 2.56 | 2.66.8 |
 | python | ≥ 3.9 (`configure:508`) | 3.6 | 3.9.2 |
 | glibc | | 2.27 | **2.31** |
+
+[D] QEMU v11.1.4 (04/12/2026) : `meson.build:330`, `meson.build:1058` et `configure:508` sont les mêmes lignes
+qu'en v11.1.2 (`git diff v11.1.2 v11.1.4` ne touche `meson.build` qu'à la l. 2713, io_uring, et pas `configure`).
+**Aucune AppImage ni aucun passage de la CI n'a encore été fait sur 11.1.4** (`docs/qemu-11.1.4.md`).
 
 D'où le plancher : **glibc 2.31**, soit Debian 11, Ubuntu 20.04, Fedora 32 et suivantes. `check_appimage.sh`
 l'exige de chaque binaire et de chaque bibliothèque du paquet.

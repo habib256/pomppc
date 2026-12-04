@@ -12,7 +12,7 @@ Un dossier à décompresser où l'on veut, sans installation :
 | Chemin | Rôle |
 |---|---|
 | `POMPPC.exe` | le frontal (sous-système GUI, manifeste `activeCodePage` UTF-8) |
-| `qemu-system-ppc.exe`, `qemu-system-ppc64.exe`, `qemu-img.exe` | QEMU 11.1.2 et ses patchs, profil `paquet-windows` |
+| `qemu-system-ppc.exe`, `qemu-system-ppc64.exe`, `qemu-img.exe` | QEMU `POMPPC_QEMU_VERSION` (11.1.4 depuis le 04/12/2026 ; aucun paquet Windows encore construit sur cette version, `docs/qemu-11.1.4.md`) et ses patchs, profil `paquet-windows` |
 | `*.dll` | ce que demandent les `.exe`, pris dans `/ucrt64/bin` seulement |
 | `share/qemu/` | firmware (`-L` le désigne) |
 | `patches/smp-mac99/openbios-smp-screamer.elf` | l'OpenBIOS unifié, et son source |

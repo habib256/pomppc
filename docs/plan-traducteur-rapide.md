@@ -413,6 +413,18 @@ gain de la phase 1 sur DOOM 3.
   (`hflags` non recalculés après restauration, marque d'entrée posée avant la sortie latérale,
   fin de trace en bout de page) ; plus un défaut amont croisé : `gen_lookup_and_goto_ptr` lisait
   `CF_NO_GOTO_PTR` dans `tb->flags` au lieu des cflags (corrigé, sans effet hors de ce mode).
+  **04/12/2026** : l'amont l'a corrigé depuis, indépendamment, aux deux mêmes endroits
+  (`gen_lookup_and_goto_ptr` et `ppc_tr_tb_stop`) — [D] QEMU commit `26935e83be` @ v11.1.4,
+  « target/ppc: Test CF_NO_GOTO_PTR in cflags, not in TB flags » (cherry-pick de `da70db241d`).
+  Depuis le portage à 11.1.4 du 04/12, `tcg/0048` ne porte plus ces deux hunks de
+  `target/ppc/translate.c` (`docs/qemu-11.1.4.md`).
+- **Défaut du vérificateur relevé à la lecture le 04/12/2026, non reproduit, non corrigé** — [F],
+  limité à `x-tier2-verify` (éteint par défaut) : dans la boucle de rejeu de `t2_verify`
+  (`accel/tcg/cpu-exec.c`, `tcg/0048`), `tb_gen_code` est appelé avec `t2_vrun == 0` alors que
+  les registres sont à l'état du rejeu ; si le tampon de code est plein, `cpu_loop_exit` passe
+  par `cpu_exec_longjmp_cleanup`, qui ne restaure l'état réel que si `t2_vrun` est non nul : le
+  vCPU repartirait sur l'état d'un rejeu partiel. Piste : `t2_vrun = 2` autour de l'appel.
+  Tranché par : une reproduction en VM avec un tampon de code petit sous `x-tier2-verify`.
 - OpenBIOS SMP (2 vCPU, `x-tier2=64`, `x-tier2-verify=2`) : **6,1 millions de traces
   vérifiées, 0 divergence**.
 - Tiger (VM de dev, `x-tier2=4096`, `x-tier2-verify=16`) : démarre et joue le banc, image

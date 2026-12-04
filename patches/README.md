@@ -4,10 +4,24 @@ Deux natures de fichiers cohabitent ici, et la distinction compte : **ce que
 `scripts/build_qemu_qfb.sh` applique réellement**, et **le matériau d'origine** (mails de
 liste, essais revertés, binaires supplantés) gardé pour pouvoir refaire le raisonnement.
 
-## Base : QEMU 11.1.2 (portage du 01/10/2026)
+## Base : QEMU 11.1.4 (portage du 04/12/2026)
 
-Toute la série vise **QEMU v11.1.2** (elle visait 9.2.0 jusqu'au 01/10/2026 ; l'historique git
-garde l'ancienne). Chaque patch a été reposé à la main sur 11.1.2 dans un arbre git, un commit
+Toute la série vise **QEMU v11.1.4** (`POMPPC_QEMU_VERSION` de `config.env`) depuis le 04/12/2026 ;
+elle visait 11.1.2 du 01/10 au 04/12, 9.2.0 avant (l'historique git garde les anciennes). Détail,
+preuves et ce qui reste à prouver : `docs/qemu-11.1.4.md`.
+
+**Passage de 11.1.2 à 11.1.4 (04/12/2026).** Un seul patch avait des hunks refusés,
+`tcg/0048-tcg-tier2` : ses deux hunks de `target/ppc/translate.c` (test de `CF_NO_GOTO_PTR` dans
+`tb->flags` au lieu de `tb_cflags()`, dans `gen_lookup_and_goto_ptr` et `ppc_tr_tb_stop`) sont
+retirés, parce que l'amont a corrigé le même défaut indépendamment — [D] QEMU commit `26935e83be`
+@ v11.1.4 (« target/ppc: Test CF_NO_GOTO_PTR in cflags, not in TB flags », cherry-pick de
+`da70db241d`). Onze autres n'ont que des numéros de ligne recalés, corps des hunks identiques à
+l'octet : `tcg/0008`, `0011`, `0012`, `0014`, `0022`, `0026`, `0043`, `0046`, `0052`, `0064`,
+`usbhid/0002`. Tous les autres s'appliquent tels quels.
+
+### Portage de 9.2.0 à 11.1.2 (01/10/2026)
+
+Chaque patch a été reposé à la main sur 11.1.2 dans un arbre git, un commit
 par patch, puis régénéré ici par `git diff` : il s'applique sans fuzz. Ce que l'amont a changé
 entre-temps, et que les patches suivent :
 
@@ -54,7 +68,7 @@ nommés**, donc non appliqués (tableau « Présents, non appliqués » plus bas
 
 | Fichier | Rôle |
 | --- | --- |
-| `smp-mac99/qemu-mac99-cpus-v2.patch` | SMP mac99. Remplace le garde-fou `« Only UP supported today »` d'`hw/intc/openpic.c` par la vraie limite du modèle (`nb_cpus > KEYLARGO_MAX_CPU`), ajoute le GPIO 4 de KeyLargo (0x5C, `KL_GPIO_RESET_CPU1`, active basse) dans `hw/misc/macio/gpio.c`, et dans `hw/ppc/mac_newworld.c` le `PIR = cpu_index` plus `cpu_reset_line()` : ligne tenue basse = CPU 1 remis à zéro et arrêté, relâchement = démarrage, par `async_run_on_cpu()`. S'applique **sans fuzz ni décalage** sur QEMU 11.1.2 pristine (le build l'exige : `--fuzz=0`). |
+| `smp-mac99/qemu-mac99-cpus-v2.patch` | SMP mac99. Remplace le garde-fou `« Only UP supported today »` d'`hw/intc/openpic.c` par la vraie limite du modèle (`nb_cpus > KEYLARGO_MAX_CPU`), ajoute le GPIO 4 de KeyLargo (0x5C, `KL_GPIO_RESET_CPU1`, active basse) dans `hw/misc/macio/gpio.c`, et dans `hw/ppc/mac_newworld.c` le `PIR = cpu_index` plus `cpu_reset_line()` : ligne tenue basse = CPU 1 remis à zéro et arrêté, relâchement = démarrage, par `async_run_on_cpu()`. S'applique **sans fuzz ni décalage** sur QEMU 11.1.4 pristine (le build l'exige : `--fuzz=0`) ; [D] les trois fichiers touchés sont identiques entre v11.1.2 et v11.1.4 (`git diff v11.1.2 v11.1.4`, vide), le patch n'a pas changé au portage du 04/12/2026. |
 | `openpic/0001-openpic-reset-niveau.patch` | **Reset de l'OpenPIC** (29/09/2026) : `openpic_reset` remettait les sources en front sans oublier `pending` ; une ligne de niveau haute au reset (OHCI pendant une panique de l'invité) restait en attente pour toujours, et le démarrage suivant se bloquait dans une interruption perpétuelle (« using 1966 buffer headers »). Chaque source retient le niveau brut de sa ligne (`input`), le reset remet `pending` à 0, l'écriture de l'IVPR d'une source de niveau reprend l'état réel de la ligne. Touche `hw/intc/openpic.c`, `include/hw/ppc/openpic.h`. Posé après la série SMP (même fichier). `docs/gel-doom3-baddisplay.md` §3. |
 | `qfb/qfb-pci.c` | Le device paravirtuel `qfb-pci`, copié dans `hw/display/`. Protocole « qfb1 » de Solra Bizna porté du NuBus vers PCI. |
 | `qfb/0002-wire-qfb-pci-build.patch` | Câblage meson/Kconfig du device ci-dessus. |

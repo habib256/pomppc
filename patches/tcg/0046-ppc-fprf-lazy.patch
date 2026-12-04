@@ -101,7 +101,7 @@ index 80ac6c3..63ff1a0 100644
  
  static void ppc_write_elf_vmxregset(NoteFuncArg *arg, PowerPCCPU *cpu, int id)
 diff --git a/target/ppc/cpu.c b/target/ppc/cpu.c
-index 47467ee..3eb15b3 100644
+index 47467ee..3eb15b31 100644
 --- a/target/ppc/cpu.c
 +++ b/target/ppc/cpu.c
 @@ -250,6 +250,7 @@ void ppc_store_fpscr(CPUPPCState *env, target_ulong val)
@@ -113,10 +113,10 @@ index 47467ee..3eb15b3 100644
      set_float_rebias_underflow(FP_UE & env->fpscr, &env->fp_status);
      if (tcg_enabled()) {
 diff --git a/target/ppc/cpu.h b/target/ppc/cpu.h
-index 553471b..14c6756 100644
+index d6e7906..966bf54 100644
 --- a/target/ppc/cpu.h
 +++ b/target/ppc/cpu.h
-@@ -1624,6 +1624,17 @@ struct CPUArchState {
+@@ -1631,6 +1631,17 @@ struct CPUArchState {
       * section 36.  Read by the translator only.
       */
      bool fp_known;
@@ -134,7 +134,7 @@ index 553471b..14c6756 100644
      uint32_t fpn_sel;           /* x-fp-verify: selector of the checked op */
      /*
       * x-ret-inline (POMPPC tcg/0008): the indirect exits of a TB (blr, bctr,
-@@ -3331,6 +3342,61 @@ static inline uint64_t *cpu_vsrl_ptr(CPUPPCState *env, int i)
+@@ -3338,6 +3349,61 @@ static inline uint64_t *cpu_vsrl_ptr(CPUPPCState *env, int i)
      return (uint64_t *)((uintptr_t)env + vsr64_offset(i, false));
  }
  
@@ -197,7 +197,7 @@ index 553471b..14c6756 100644
  {
      return vsr64_offset(i + 32, high);
 diff --git a/target/ppc/cpu_init.c b/target/ppc/cpu_init.c
-index e77eb7d..34514d0 100644
+index 64b518f..bddacb1 100644
 --- a/target/ppc/cpu_init.c
 +++ b/target/ppc/cpu_init.c
 @@ -124,6 +124,13 @@ static const Property powerpc_cpu_properties[] = {
@@ -214,7 +214,7 @@ index e77eb7d..34514d0 100644
      /*
       * POMPPC tcg/0008.  x-ret-inline: the jump-cache probe of
       * helper_lookup_tb_ptr done in the generated code at every indirect
-@@ -7587,6 +7594,10 @@ static void ppc_cpu_reset_hold(Object *obj, ResetType type)
+@@ -7605,6 +7612,10 @@ static void ppc_cpu_reset_hold(Object *obj, ResetType type)
      env->error_code = 0;
      ppc_irq_reset(cpu);
  
@@ -225,7 +225,7 @@ index e77eb7d..34514d0 100644
      /* tininess for underflow is detected before rounding */
      set_float_detect_tininess(float_tininess_before_rounding,
                                &env->fp_status);
-@@ -7969,7 +7980,7 @@ void ppc_cpu_dump_state(CPUState *cs, FILE *f, int flags)
+@@ -7987,7 +7998,7 @@ void ppc_cpu_dump_state(CPUState *cs, FILE *f, int flags)
                  qemu_fprintf(f, "\n");
              }
          }
@@ -235,10 +235,10 @@ index e77eb7d..34514d0 100644
  
  #if !defined(CONFIG_USER_ONLY)
 diff --git a/target/ppc/excp_helper.c b/target/ppc/excp_helper.c
-index 047783b..eb360fe 100644
+index 806c817..f3c37c5 100644
 --- a/target/ppc/excp_helper.c
 +++ b/target/ppc/excp_helper.c
-@@ -1724,6 +1724,12 @@ void powerpc_excp(PowerPCCPU *cpu, int excp)
+@@ -1726,6 +1726,12 @@ void powerpc_excp(PowerPCCPU *cpu, int excp)
                    " => %s (%d) error=%02x\n", env->nip, powerpc_excp_name(excp),
                    excp, env->error_code);
      env->excp_stats[excp]++;
@@ -420,7 +420,7 @@ index 569536b..b38008a 100644
       * If we're operating in compat mode, we should be ok as long as
       * the destination supports the same compatibility mode.
 diff --git a/target/ppc/translate.c b/target/ppc/translate.c
-index 0a0b61f..74c9422 100644
+index d0f117a..3f69b42 100644
 --- a/target/ppc/translate.c
 +++ b/target/ppc/translate.c
 @@ -214,6 +214,12 @@ struct DisasContext {
