@@ -46,16 +46,16 @@
  #define TB_JMP_PAGE_MASK (TB_JMP_CACHE_SIZE - TB_JMP_PAGE_SIZE)
 --- a/accel/tcg/translate-all.c
 +++ b/accel/tcg/translate-all.c
-@@ -630,6 +630,9 @@
+@@ -667,6 +667,9 @@
  bool tb_jmp_cache_word;
  bool tb_jmp_cache_2way;         /* POMPPC tcg/0043 */
  bool tb_jmp_cache_bits_frozen;
 +unsigned tb_jmp_page_bits = TB_JMP_PAGE_MIN_BITS;    /* POMPPC tcg/0060 */
 +bool tb_jmp_cache_clear_exact;                      /* POMPPC tcg/0060 */
 +uint64_t pomppc_jc_clr[3];
- 
- void tcg_flush_jmp_cache(CPUState *cpu)
- {
+ unsigned tcg_tb_head;                   /* POMPPC tcg/0064 (x-tb-head) */
+ int tcg_tb_head_mutant;
+
 --- a/accel/tcg/tcg-all.c
 +++ b/accel/tcg/tcg-all.c
 @@ -352,6 +352,49 @@
@@ -108,7 +108,7 @@
  static bool tcg_get_jc_word(Object *obj, Error **errp)
  {
      return tb_jmp_cache_word;
-@@ -460,6 +503,18 @@
+@@ -495,6 +538,18 @@
          "log2 of the number of jump-cache entries per CPU, 12 (stock) "
          "to 16 (POMPPC tcg/0011, docs/tcg-g4.md 18)");
  
@@ -224,7 +224,7 @@
          tb_jmp_cache_clear_page(cpu, d.addr);
 --- a/accel/tcg/cpu-exec.c
 +++ b/accel/tcg/cpu-exec.c
-@@ -253,16 +253,22 @@
+@@ -254,16 +254,22 @@
                  qatomic_read(&rv_bad[i]), qatomic_read(&rv_race[i]),
                  qatomic_read(&rv_nophys[i]));
      }
