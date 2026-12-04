@@ -3,7 +3,7 @@
 > **Deux hôtes (PC x86-64 et Mac M4) en alternance** : l'état de chacun et ce qui y reste à faire
 > sont dans [docs/etat-des-hotes.md](docs/etat-des-hotes.md), à lire en premier.
 
-État au 04/12/2026 (PC : **QEMU 11.1.4**, plugin `20261105-ws-scissor`, aucune MCE depuis le 04/11, levier x8 + `x-dbat-lite` candidat (mb −8,8 %, zen −4,5 %, cmr à prouver, `docs/chantiers/leviers-jit-x86.md`) ; M4 : encore en 11.1.2, 0.4.2 publiée le 05/11 ; `docs/etat-des-hotes.md`). Objectif : Mac OS X Tiger sous QEMU, bureau et jeux OpenGL
+État au 04/12/2026 (PC : **QEMU 11.1.4**, plugin `20261105-ws-scissor`, aucune MCE depuis le 04/11, levier x8 + `x-dbat-lite` éteint (mb −8,8 %, zen −4,5 %, mais panique de l'invité sur cmr sous vérificateurs, `docs/chantiers/leviers-jit-x86.md`) ; M4 : encore en 11.1.2, 0.4.2 publiée le 05/11 ; `docs/etat-des-hotes.md`). Objectif : Mac OS X Tiger sous QEMU, bureau et jeux OpenGL
 sur le GPU de l'hôte, avec une matrice de jeux verte comme preuve.
 
 **Où on en est.** La fiabilité a été tenue (endurance PC 683 démarrages sans incident le 28/10,

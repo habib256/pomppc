@@ -65,7 +65,7 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 04/12/2026, 22 h 30 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` mesuré, candidat, pas allumé)
+## 2. PC x86-64 : état au 05/12/2026, 2 h 00 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
 
 **Séance du 04/12, demande de l'utilisateur : « mets à jour QEMU et tout le reste, puis stabilisation, puis optimisation ».**
 Implémentation par sous-agents Opus, mesures et commits par la session principale.
@@ -92,14 +92,13 @@ Implémentation par sous-agents Opus, mesures et commits par la session principa
 - **`perf`** : `kernel.perf_event_paranoid=1` remis par l'utilisateur le 04/12 (revient à 4 au redémarrage).
 - **Sauvegarde** : `disks/tiger-avant-1114-0412.qcow2`, copie de la quotidienne prise VM arrêtée avant le premier démarrage
   sous 11.1.4 (plugin ws-scissor déjà installé). À supprimer quand 11.1.4 aura fait son endurance.
-- **Levier x8 + `x-dbat-lite` : candidat, PAS allumé** (22 h 30 ; détail et tableau dans
-  `docs/chantiers/leviers-jit-x86.md`, « Campagne du 04/12 »). `~/src/qemu-lev` = 11.1.4 + série + `tcg/0060`-`0063`
-  (éteints par défaut, binaire -O2, 350 tests OK). A/B à quatre bras, 3 parties (`bench/tcg/ab/lev-0412-ab`, `-ab-cmr`) :
-  les deux leviers ensemble gagnent mb −8,8 % et zen −4,5 % (plages disjointes) ; d3 −1,4 % et ut +0,5 % dans la
-  dispersion (6 à 10 %). **cmr −8,5 % non prouvé** : les bras sans `x-dbat-lite` ont suivi un autre parcours des
-  menus (course après 440-490 s, images 37 000-52 000, contre 176 s et image 24 000). Vérificateurs : mb et zen
-  0 divergence ; cmr, des signalements TLB « sans PTE » dans le témoin (2 831) comme avec les leviers (13 551), [F].
-  Reste avant de trancher : voir la fiche. La VM quotidienne est revenue sur le rapide 11.1.4 (22 h 20).
+- **Levier x8 + `x-dbat-lite` : ÉTEINT, non nommé** (05/12, 2 h 00 ; `docs/chantiers/leviers-jit-x86.md`, « Campagne du
+  04/12 » et « Suite de la nuit »). `~/src/qemu-lev` = 11.1.4 + série + `tcg/0060`-`0063` (-O2), gardé. Gain prouvé : mb
+  −8,8 %, zen −4,5 % ; d3 et ut −1,4 % sur 6 parties, plages confondues ; cmr neutre sur le même parcours (+1,1 %, une
+  partie, image juste). Vérificateurs avec leviers : mb, zen, ut, d3 à 0 divergence. **Mais cmr sous vérificateurs avec
+  les leviers a fait paniquer le noyau invité** (« attempt to interlock mutex », `lev-0412-verif-cmr2/v-1/cmr-pe/gel/`),
+  comme le 01/11 ; le témoin sous les mêmes vérificateurs tient 2 700 s sans panique ni divergence. À faire :
+  départager `x-dbat-lite` seul et x8 seul, trois sessions chacun. La VM quotidienne est sur le rapide 11.1.4 (1 h 55).
 - **Pas fait** : endurance sur 11.1.4 ; AppImage de la Release 0.4.2 à essayer (§4, point 3) ; CI et paquets sur 11.1.4
   (rien n'est poussé vers un tag) ; défaut [F] de `t2_verify` (`docs/qemu-11.1.4.md` §3).
 

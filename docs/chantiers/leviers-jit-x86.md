@@ -55,7 +55,7 @@ Les points 2 et 6 relèvent de [`alleger-plugin.md`](alleger-plugin.md), le poin
 
 ## Campagne du 04/12 : x8 (`tcg/0060`) + `x-dbat-lite` (`tcg/0063`), QEMU 11.1.4 (PC)
 
-État au 04/12/2026, 22 h 30 : **candidat, pas allumé**. Ni `tcg/0060` ni `tcg/0063` ne sont nommés dans
+État au 05/12/2026, 2 h 00 : **éteint, non nommé** (panique de l'invité sous vérificateurs avec les leviers, voir « Suite de la nuit » plus bas ; à 22 h 30 le 04/12 : candidat). Ni `tcg/0060` ni `tcg/0063` ne sont nommés dans
 `build_qemu_qfb.sh` (empreinte inchangée).
 
 Binaire : `~/src/qemu-lev/build` (11.1.4 + série + `tcg/0060`-`0063`, -O2, leviers éteints par défaut,
@@ -120,4 +120,37 @@ leviers ; l'invité n'a pas de `/Library/Logs/panic.log`. Cela n'innocente pas `
    dans `build_qemu_qfb.sh` tant que la preuve n'est pas faite (l'empreinte changerait, la quotidienne perdrait
    `build-fast`).
 5. Comprendre ou borner les « sans PTE » de cmr : ils sont déjà là sans les leviers.
+
+### Suite de la nuit du 04 au 05/12 (fin à 1 h 55) : les quatre contrôles
+
+| Contrôle | Campagne | Résultat |
+|---|---|---|
+| Vérificateurs avec leviers, ut et d3 en fenêtre | `lev-0412-verif2` | `x-ret-verify` 0 divergence ; `x-tlb-precise-verify` 40,9 G accès retraduits, **0 divergence** |
+| cmr avec preuve d'image et captures des menus (1 partie par bras) | `lev-0412-cmr-image`, `lev-0412-cap/` | les deux **verts**, image juste ; même parcours cette fois (`ref` : une relance d'Entrée, course à 239 s ; `x8lite` : 198 s) ; ref 85,7, x8lite 86,7 (**+1,1 %**, une partie : rien de prouvé) |
+| cmr sous vérificateurs, délai de scène 2 700 s, **témoin** | `lev-0412-verif-cmr2/v0-1` | 53,2 G accès, **0 divergence**, pas de panique ; course non atteinte en 2 700 s (image 31 991) |
+| cmr sous vérificateurs, **leviers** | `lev-0412-verif-cmr2/v-1` | **panique du noyau invité après 9 min** (image 3 956) ; 1 317 « sans PTE » (1 051 + 266) avant elle |
+| ut et d3 sur 6 parties, `ref` contre `x8lite` | `lev-0412-ab2` | d3 83,5 → 82,3 (−1,45 %), ut 40,9 → 40,3 (−1,44 %) ; plages confondues : pas de perte, pas de gain prouvé |
+
+**La panique** [A] (`lev-0412-verif-cmr2/v-1/cmr-pe/gel/kpanic.txt`) : CPU 0, « attempt to interlock mutex
+(0x01536ED8) failed on mutex lock », pile `_mlckPatch_isync+0x180` ← `_mach_msg_overwrite_trap+0xd8` ; CPU 1 dans
+`_thread_invoke`. C'est la même famille que la panique du 01/11 (délai de verrou, `tcg-g4.md` §47), qui tournait
+aussi avec `tcg/0063` sous les mêmes vérificateurs.
+
+Le compte, sur cmr sous `TLBPVERIFY=16 RETVERIFY=1` : **avec `x-dbat-lite`, 2 paniques sur 3 sessions** (01/11,
+05/12 ; pas le 04/12 en 903 s) ; **sans, 0 sur 2** (903 s le 04/12, 2 700 s le 05/12). Sans vérificateur, aucune
+panique en 12 parties cmr avec `x-dbat-lite` (6 le 04/12, 3 le 01/11, 3 avec x8) ni dans les jeux en fenêtre.
+
+[F] Ce n'est pas une preuve que `tcg/0063` est fautif : trois sessions contre deux, et le 05/12 le bras à
+leviers porte aussi x8. Mais la question du point 2 de la fiche a sa réponse provisoire : le témoin sous
+vérificateurs ne panique pas, donc les vérificateurs seuls n'expliquent pas la panique. Tranché par : cmr sous
+vérificateurs avec `x-dbat-lite` **seul** puis x8 **seul**, trois sessions chacun, et la lecture du verrou
+`0x01536ED8` (qui le tient, CPU 1 dans `_thread_invoke`) dans une autopsie avec les deux piles.
+
+**Décision.** Les deux leviers restent **éteints et non nommés**. Le gain prouvé (mb −8,8 %, zen −4,5 %) ne
+couvre pas un soupçon de panique du noyau, et le gain de cmr du premier A/B venait du parcours, pas de la
+course : sur le même parcours, +1,1 %. `~/src/qemu-lev` est gardé pour la suite. Les points 1 à 3 de « Reste
+avant de trancher » sont faits ; il reste le départage ci-dessus, puis seulement l'A/B rapide contre rapide.
+
+Sous-produit : les « sans PTE » de cmr ne sont pas systématiques dans le témoin (2 831 le 04/12, 0 le 05/12 en
+trois fois plus d'accès). Ils restent [F].
 
