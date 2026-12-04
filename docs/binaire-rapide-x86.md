@@ -12,9 +12,10 @@ gardé dans `~/src/qemu/build-fast-pgo0111cmr/`) ; `pgo-fast/` contient de nouve
 reconstruits** (`etat-des-hotes.md` §2).
 
 **04/12/2026 : la base passe à QEMU 11.1.4** (`docs/qemu-11.1.4.md`), la série est rafraîchie,
-donc son empreinte change encore. Le binaire rapide n'est **pas** encore reconstruit sur 11.1.4 ;
-tant qu'il ne l'est pas, le lanceur écarte un `build-fast/` d'une autre version ou d'une autre
-empreinte (§5) et prend la référence.
+donc son empreinte change encore. `build-fast/` est reconstruit le même jour à 15 h 52 avec un profil réentraîné (mb, zen, ut, d3
+en fenêtre, série `09b3f0c17ae6516c`) : c'est le binaire quotidien du PC. A/B contre le rapide
+11.1.2 sans écart prouvé (`docs/qemu-11.1.4.md` §4) ; l'ancien arbre, son `build-fast/` et ses
+profils sont gardés dans `~/src/qemu-1112`.
 
 ## 1. Pourquoi
 

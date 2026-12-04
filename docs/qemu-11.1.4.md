@@ -58,12 +58,33 @@ Fait le 04/12/2026 sur le PC, binaire de **référence** 11.1.4 (`~/src/qemu/bui
 - [A] matrice avec preuves d'image : mb, zen, ut, d3 en fenêtre et mb, ut, d3, cmr en plein
   écran, **8/8 vertes** (`bench/tcg/ab/rec1114-ref-0412`, `bench/tcg/ab/rec1114-ref-pe-0412`).
 
+Fait le même jour, binaire **rapide** 11.1.4 (`~/src/qemu/build-fast/`, sha256 `f5c3a86275f65fd9…`) :
+
+- [A] profil PGO réentraîné sur la nouvelle série (`tools/tcg/pgo-train.sh --plein-ecran ""` : mb,
+  zen, ut, d3 en fenêtre, une partie, 1 255 `.gcda`, série `09b3f0c17ae6516c`). Aucune faute du
+  binaire instrumenté, aucune MCE (`rasdaemon`) pendant l'entraînement ;
+- [A] `tests/run-all.sh` : **357 OK, 0 échec, 7 ignorés** ;
+- [A] matrice avec preuves d'image sur la VM quotidienne : **8/8 vertes** (mb, d3, ut en fenêtre
+  et plein écran, zen en fenêtre, cmr en plein écran ; `bench/matrice/20261204-1732`) ;
+- [A] **A/B entrelacé de vitesse**, rapide 11.1.2 (`~/src/qemu-1112/build-fast`, profil du 31/10)
+  contre rapide 11.1.4, hôte au repos, trois parties par bras
+  (`bench/tcg/ab/v1114-rapide-0412`, `v1114-rapide-cmr-0412`, `v1114-rapide-mb2-0412`) :
+
+  | jeu | 11.1.2 (ms/image, médiane) | 11.1.4 | écart |
+  |---|---:|---:|---:|
+  | d3-fen | 80,76 | 79,09 | −2,1 % |
+  | ut-fen | 40,57 | 39,94 | −1,5 % |
+  | zen-fen | 4,55 | 4,50 | −1,1 % |
+  | cmr-pe | 80,23 | 79,16 | −1,3 % |
+  | mb-fen (six parties) | 8,15 | 8,42 | +3,3 % |
+
+  **Aucun écart prouvé** : tous sous 3 % sauf mb, dont les plages se confondent (7,91-8,82
+  contre 7,81-8,99, dispersion de 9 à 14 % dans un même bras). [F] mb reste à surveiller ; ce
+  qui le trancherait : douze parties par bras, ou un profil `perf` des deux binaires sur mb.
+  L'A/B compare deux binaires **et** deux profils PGO : il ne sépare pas la version du profil.
+
 Reste à prouver :
 
-- **binaire rapide** (`QEMU_FAST=1`, PGO réentraîné sur la nouvelle série) : non construit ;
-- **A/B de vitesse** 11.1.2 contre 11.1.4, au repos, sur toute la matrice : non fait. Aucun
-  chiffre de vitesse n'est donc attribué à 11.1.4 ; les mesures antérieures restent des mesures
-  sous 11.1.2 ;
 - **endurance** sur 11.1.4 : non faite ;
 - **M4** : rien n'est construit ni prouvé sur arm64 en 11.1.4 (§5) ;
 - **CI et paquets** : aucune AppImage (`docs/publier-linux.md`), aucun paquet Windows

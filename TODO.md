@@ -3,7 +3,7 @@
 > **Deux hôtes (PC x86-64 et Mac M4) en alternance** : l'état de chacun et ce qui y reste à faire
 > sont dans [docs/etat-des-hotes.md](docs/etat-des-hotes.md), à lire en premier.
 
-État au 05/11/2026 (PC : lot 0.4.2 préparé, non publié, machine checks à décoder ; M4 : ombre de la barre et route humide confirmées à l'œil, STPATCH abandonné ; `docs/etat-des-hotes.md`). Objectif : Mac OS X Tiger sous QEMU, bureau et jeux OpenGL
+État au 04/12/2026 (PC : **QEMU 11.1.4**, plugin `20261105-ws-scissor`, aucune MCE depuis le 04/11, levier x8 + `x-dbat-lite` en mesure ; M4 : encore en 11.1.2, 0.4.2 publiée le 05/11 ; `docs/etat-des-hotes.md`). Objectif : Mac OS X Tiger sous QEMU, bureau et jeux OpenGL
 sur le GPU de l'hôte, avec une matrice de jeux verte comme preuve.
 
 **Où on en est.** La fiabilité a été tenue (endurance PC 683 démarrages sans incident le 28/10,
@@ -45,13 +45,16 @@ de travail sont dans `docs/etat-des-hotes.md` §1, la référence validée au §
   sur cmr et d3, aucun jeu en perte, matrice verte. [Fiche](docs/chantiers/alleger-plugin.md)
 
 **Sur le PC.**
-- [ ] **[Matériel] Machine checks du 04/11 et plantages de l'instrumenté** : cause inconnue. **Fermeture :** une MCE décodée ou la faute expliquée. [Fiche](docs/chantiers/fiabilite.md)
+- [ ] **[Matériel] Machine checks du 04/11 et plantages de l'instrumenté** : cause inconnue ; aucune MCE du 04/11 au 04/12 (`ras-mc-ctl`), instrumenté 11.1.4 sans faute le 04/12. **Fermeture :** une MCE décodée ou la faute expliquée. [Fiche](docs/chantiers/fiabilite.md)
 - [ ] **[TCG] Leviers génériques du JIT x86** : `tcg/0063`, recherche de blocs, base de temps ; PGO neutre le 04/11, course de cmr bloquée par le plantage de l'instrumenté.
   **Fermeture :** par levier, preuve et A/B des cinq jeux, allumé ou archivé. [Fiche](docs/chantiers/leviers-jit-x86.md)
 
 **Sur le M4**
 - [ ] **[Jeux] Performances selon la résolution** : ImGuiDock mis hors de cause pour cmr en 1920×1080 le 05/11 (écarts −7 à +3 %) ; autres jeux et modes à balayer.
   **Fermeture :** temps et replis par résolution à scène égale. [Fiche](docs/chantiers/performances-resolution.md)
+
+**Sur le M4** (s'ajoute, prioritaire à la prochaine séance)
+- [ ] **[QEMU] Passer à 11.1.4** : reconstruire, recette, A/B de vitesse, endurance. **Fermeture :** matrice verte et A/B sans perte sur arm64. [Page](docs/qemu-11.1.4.md)
 
 ## Ensuite
 

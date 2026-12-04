@@ -7,6 +7,16 @@ reconstruire QEMU et le plugin ; le kext ne change que si l'ABI de transport cha
 sont celles prises le jour même, sur l'hôte indiqué. Le détail de chaque lot est dans le message
 de commit et dans `docs/`.
 
+## Depuis la 0.4.2 (non publié)
+
+**QEMU 11.1.4 (04/12, PC).** La série passe de v11.1.2 à v11.1.4 (`docs/qemu-11.1.4.md`) : `tcg/0048` perd les deux
+hunks que l'amont a corrigés de son côté (`CF_NO_GOTO_PTR` lu dans les cflags, `26935e83be`), onze patches recalés.
+Sur le PC : 357 tests OK, matrice 8/8 verte sur la référence et sur le binaire rapide (profil PGO réentraîné), A/B
+entrelacé contre le rapide 11.1.2 sans écart prouvé (d3 −2,1 %, ut −1,5 %, zen −1,1 %, cmr −1,3 %, mb +3,3 % dans le
+bruit). Non prouvé : M4, CI, paquets, endurance.
+
+**Plugin `20261105-ws-scissor` sur le PC (04/12)**, installé depuis le CD de la 0.4.2 ; matrice de contrôle verte.
+
 ## 0.4.2 (publiée le 05/11/2026)
 
 **STPATCH abandonné (05/11, M4)** : d3 −2,16 % mais Prey +6,3 % ; code laissé éteint (`docs/plugin-stpatch.md`). La matrice ne mesure plus la rafale d'images vides du démarrage de Prey.

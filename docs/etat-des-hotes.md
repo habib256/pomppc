@@ -65,7 +65,41 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 04/11/2026, 15 h 05 (VM quotidienne allumée, binaire rapide au profil du 31/10, frontal ImGuiDock ; suite sur le M4)
+## 2. PC x86-64 : état au 04/12/2026, 18 h 15 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; A/B du levier x8 + `x-dbat-lite` en cours)
+
+**Séance du 04/12, demande de l'utilisateur : « mets à jour QEMU et tout le reste, puis stabilisation, puis optimisation ».**
+Implémentation par sous-agents Opus, mesures et commits par la session principale.
+
+- **Base QEMU 11.1.4** (`docs/qemu-11.1.4.md`, commit `78b7a4e`). `~/src/qemu` est en v11.1.4 + série ; l'ancien arbre
+  (11.1.2, `build/`, `build-fast/`, tous les `pgo-fast*`) est gardé en témoin dans **`~/src/qemu-1112`**. Portage : `tcg/0048`
+  perd deux hunks (l'amont a corrigé le même défaut, [D] `26935e83be` @ v11.1.4), onze patches recalés sans changement de corps.
+  La 11.2.0 n'existe qu'en rc3 : écartée.
+- **Recette** [A] : référence 350 tests OK, matrice 8/8 verte avec preuves d'image ; rapide reconstruit à 15 h 52 avec un
+  **profil PGO réentraîné** (mb, zen, ut, d3 en fenêtre ; aucune faute de l'instrumenté), 357 tests OK / 0 échec / 7 ignorés,
+  matrice 8/8 verte (`bench/matrice/20261204-1732`).
+- **Vitesse** [A], rapide 11.1.2 contre rapide 11.1.4, entrelacé, au repos : d3 −2,1 %, ut −1,5 %, zen −1,1 %, cmr −1,3 %
+  (trois parties), mb +3,3 % (six parties, plages confondues). **Aucun écart prouvé** ; mb à surveiller [F].
+- **Plugin `20261105-ws-scissor` installé sur la quotidienne** depuis le CD de la Release 0.4.2 (`disks/pomppc-0.4.2-guest.iso`,
+  sha256 du verrou vérifié), invité redémarré ; anciens bundle, GA et kext dans `/var/tmp/avant-ws-scissor-0412/` de l'invité,
+  `disks/prebuilt` d'avant dans `bench/plugin/ws-scissor-pc-0412/prebuilt-avant.tar`. Matrice de contrôle verte sur mb, zen,
+  ut, d3, cmr (`bench/matrice/20261204-1355`, mb-pe rejoué au repos dans `-1422`). **`disks/prebuilt` n'est pas encore
+  aligné** sur ce CD (il porte toujours `20261102-modes`). **L'ombre de la barre de menus reste à voir à l'œil sur le PC.**
+- **Matrice sur le PC : `-j mb,zen,ut,d3,cmr`.** Sans `-j`, elle joue aussi Prey, Nexuiz et Warcraft III, absents du disque du
+  PC : rouges attendus (« le jeu a quitté avant la scène »), pas des régressions.
+- **Machine checks** : `ras-mc-ctl --errors` lu par l'utilisateur le 04/12 : **aucune MCE, aucune erreur mémoire ni PCIe depuis
+  le 04/11** (89 « SIGNAL events » bénins de `systemd`/`plymouthd`). Les cinq MCE du 04/11 au matin, antérieures à `rasdaemon`,
+  restent non décodées : le chantier ne se ferme pas, mais l'instrumenté a tourné 43 min le 04/12 sans faute.
+- **`perf`** : `kernel.perf_event_paranoid=1` remis par l'utilisateur le 04/12 (revient à 4 au redémarrage).
+- **Sauvegarde** : `disks/tiger-avant-1114-0412.qcow2`, copie de la quotidienne prise VM arrêtée avant le premier démarrage
+  sous 11.1.4 (plugin ws-scissor déjà installé). À supprimer quand 11.1.4 aura fait son endurance.
+- **Levier en cours de mesure** (`docs/chantiers/leviers-jit-x86.md`, point 3) : `~/src/qemu-lev` = 11.1.4 + série +
+  `tcg/0060`-`0063` (éteints par défaut, 350 tests OK, `tcg/0060` recalé, commit `bbc6666`). Campagnes `bench/tcg/ab/lev-0412-*` :
+  vérificateurs (`TLBPVERIFY=16 RETVERIFY=1`) puis A/B à quatre bras (témoin, x8, `x-dbat-lite`, les deux) sur les cinq jeux.
+  Résultat : voir la fin de cette section ou `leviers-jit-x86.md`.
+- **Pas fait** : endurance sur 11.1.4 ; AppImage de la Release 0.4.2 à essayer (§4, point 3) ; CI et paquets sur 11.1.4
+  (rien n'est poussé vers un tag) ; défaut [F] de `t2_verify` (`docs/qemu-11.1.4.md` §3).
+
+### État précédent, 04/11/2026, 15 h 05 (VM quotidienne allumée, binaire rapide au profil du 31/10, frontal ImGuiDock)
 
 **Nuit du 03 au 04/11 : lot 0.4.2 préparé, non publié** (demande de l'utilisateur : AppImage pour vieille glib et
 Windows, CI à la POM2, pas de Raspberry Pi). Ni tag ni Release.
@@ -811,6 +845,15 @@ références de la matrice **du M4** (le PC utilise `references-linux.csv` et ne
 
 ## 4. À faire en passant d'un hôte à l'autre
 
+- **Venu du PC le 04/12 (pour le M4, prochaine séance), dans l'ordre :**
+  1. `git pull`. **La base est QEMU 11.1.4** : `scripts/build_qemu_qfb.sh` refuse `~/src/qemu` tant qu'il est en 11.1.2.
+     Suivre `docs/qemu-11.1.4.md` §5 (écarter l'ancien arbre en `~/src/qemu-1112`, reconstruire). **Jamais exécuté sur le M4** :
+     `tcg/aarch64` (0022, 0037, 0038, 0052, 0066) et le code macOS (0057, 0058, 0065, 0067) ne sont qu'appliqués, pas compilés.
+  2. `~/src/qemu-rel04` (publication) reste en 11.1.2 : un paquet macOS sur 11.1.4 demande sa propre recette.
+  3. Recette : tests, matrice avec preuves, A/B de vitesse ancien contre nouveau (le PC n'a rien perdu, mb à surveiller),
+     puis endurance. Ni la CI ni les paquets (AppImage, Windows) ne sont prouvés sur 11.1.4.
+  4. Le plugin et le kext n'ont pas changé : rien à réinstaller dans l'invité.
+
 - **Venu du M4 le 05/11 au soir (pour le PC, prochaine séance), dans l'ordre :**
   1. `git pull`. **Pas de reconstruction de QEMU** : ni `patches/` ni `build_qemu_qfb.sh` ni le frontal n'ont changé depuis
      la séance du PC du 04/11. Seuls le plugin et la matrice ont bougé.
@@ -864,13 +907,13 @@ références de la matrice **du M4** (le PC utilise `references-linux.csv` et ne
 
 ## 5. Référence validée
 
-Repères au 04/11 ; le détail de chaque hôte est aux §2 et §3.
+Repères au 04/11, lignes QEMU et Invité revues le 04/12 ; le détail de chaque hôte est aux §2 et §3.
 
 | Élément | État |
 |---|---|
 | Protocole / ABI | GL **v22**, transport kext **v19** ; capacités ajoutées sans changer de version (`TEX_PRESENT`, `TEX_READBACK_ROWS`, …) |
-| QEMU | 11.1.2 + série `patches/` ; PC : `~/src/qemu/build-fast` (PGO du 31/10, -O3, -march=native ; le profil avec cmr du 01/11 attend son recontrôle dans `build-fast-pgo0111cmr/`) et `build/` (référence) ; M4 : `~/src/qemu/build` (reconstruit le 04/11 vers 20 h 29, `d6e6e3e2caf092f66…`, série actuelle incluant `0066/0067`, `usbhid/0002` et le port Windows de qgpu) |
+| QEMU | **PC : 11.1.4** + série `patches/` depuis le 04/12 (`docs/qemu-11.1.4.md`) : `~/src/qemu/build-fast` (PGO réentraîné le 04/12, -O3, -march=native) et `build/` (référence) ; témoin 11.1.2 dans `~/src/qemu-1112`. **M4 : encore 11.1.2**, `~/src/qemu/build` reconstruit le 04/11 (`d6e6e3e2caf092f66…`) ; à reconstruire sur 11.1.4 (§4) |
 | Défauts TCG | PC : série jusqu'à `0056` (zone froide) ; M4 : série du PC jusqu'à `0052` (avec `0037`-`0039`) ; `0057`-`0059`, `0064`-`0067` compilés sur le M4, options éteintes ; zone froide arm64 disponible via `0066`. PC : reconstruire référence + rapide depuis `0066/0067` et `usbhid/0002`, puis valider le finaliseur de pools. `0060`-`0063` éteints, non nommés |
-| Invité | Tiger 10.4.11 ; PC : kext du 01/11 (méthode 6, surface non simple) et plugin `20261101-ombre`, ceux du 02/11 à installer (`docs/etat-des-hotes.md` §2) ; M4 : kext du 02/11 et plugin `20261102-modes`, VM quotidienne depuis le 02/11 à 18 h 16 (anciens dans `/var/tmp/avant-0211/` de l'invité) |
+| Invité | Tiger 10.4.11 ; plugin `20261105-ws-scissor` sur les deux hôtes (M4 le 05/11, PC le 04/12 par le CD de la 0.4.2) ; kext du 02/11 |
 | Matrice | PC : `references-linux.csv`, 8 références toutes validées à l'œil (d3-fen et d3-pe le 30/10, `a89515b` ; cmr-pe le 01/11), 5 cellules dans les A/B (mb, zen, ut, d3 en fenêtre, cmr plein écran **en course** depuis `6054367`) ; M4 : `references.csv` (jamais touché par le PC), 17/17 vertes le 28/10 ; le 01/11, mb et d3 fen/pe vertes avec le nouveau bundle, cmr-pe reprise (faux reflet, `docs/re/cmr-rendu-vers-texture.md` §7), six références renouvelées et validées à l'œil dans la nuit, six preuves vertes avec `0066/0067` le 02/11 |
 | Contrôle général | PC 245 OK / 0 échec (14/10, `docs/binaire-rapide-x86.md`) ; M4 : 485 OK / 0 échec / 4 ignorés (03/11) ; `--slow` : 470 OK / 0 échec / 1 ignoré (02/11 matin), 49 scripts ShellCheck corrigés |
