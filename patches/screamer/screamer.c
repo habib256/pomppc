@@ -80,6 +80,53 @@
 /* Audio */
 static const char *s_spk = "screamer";
 
+/* [B] AppleOnboardAudio @ d4c5dd020751c2a95033d8263e5afb5612f673bf,
+ * Apple02DBDMAAudioDMAEngine.cpp, performAudioEngineStart/filterInterrupt :
+ * Tiger date chaque tour de 16384 trames a son IRQ. [A] PC, 05/12/2026 :
+ * asservir le DMA a l'espace libere par PulseAudio donnait des tours de
+ * 361..382 ms au lieu de 371,52 ms a 44100 Hz, puis des blocs PCM effaces
+ * dans Tiger. Une demande audio hote n'est pas une horloge du peripherique.
+ * Le credit suit le temps virtuel, et le timer reveille le DMA meme quand
+ * le backend ne demande rien. L'anneau absorbe ses lectures par blocs.
+ * Voir docs/chantiers/coreimage.md (son iTunes).
+ */
+#define SCREAMER_DMA_TICK_NS 1000000
+static void screamer_dma_tick(void *opaque);
+
+static void screamer_dma_clock_stop(ScreamerState *s)
+{
+    s->dma_clock_running = false;
+    if (s->dma_timer) {
+        timer_del(s->dma_timer);
+    }
+}
+
+static void screamer_dma_clock_start(ScreamerState *s)
+{
+    if (!s->dma_clock_running) {
+        s->dma_epoch_ns = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL);
+        s->dma_frames = 0;
+        s->dma_clock_running = true;
+        timer_mod(s->dma_timer, s->dma_epoch_ns + SCREAMER_DMA_TICK_NS);
+    }
+}
+
+static uint64_t screamer_dma_available(const ScreamerState *s)
+{
+    int64_t delta = qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) - s->dma_epoch_ns;
+    uint64_t due;
+
+    if (delta <= 0) {
+        return 0;
+    }
+    /* Pas de multiplication du temps total en ns : elle deborderait apres
+     * quelques jours. Garder la fraction depuis l'origine evite aussi la
+     * derive d'un arrondi a 44 trames par tick a 44,1 kHz. */
+    due = (uint64_t)(delta / 1000000000) * s->rate +
+          (uint64_t)(delta % 1000000000) * s->rate / 1000000000;
+    return due > s->dma_frames ? due - s->dma_frames : 0;
+}
+
 static void screamer_tx_copy(ScreamerState *s, DBDMA_io *io, int samples)
 {
     int idx, first;
@@ -121,6 +168,7 @@ static void screamer_tx_copy(ScreamerState *s, DBDMA_io *io, int samples)
      * docs/audio-stabilite.md).
      */
     s->regs[FRAME_CNT_REG] += samples;
+    s->dma_frames += samples;
 }
 
 static void pmac_screamer_tx_transfer(ScreamerState *s)
@@ -139,7 +187,9 @@ static void pmac_screamer_tx_transfer(ScreamerState *s)
     if (space < 0) {
         space = 0;
     }
+    screamer_dma_clock_start(s);
     samples = MIN(io->len >> s->shift, space);
+    samples = MIN((uint64_t)samples, screamer_dma_available(s));
     if (samples > 0) {
         screamer_tx_copy(s, io, samples);
     }
@@ -234,6 +284,7 @@ static void pmac_screamer_tx_flush(DBDMA_io *io)
         return;
     }
 
+    screamer_dma_clock_stop(s);
     if ((next & RUN) && s->io.len && s->io.channel == ch) {
         /*
          * PAUSE avec un fragment différé : on le garde, et processing reste
@@ -329,6 +380,7 @@ static void screamer_pull_deferred(ScreamerState *s)
     /* Canal arrêté ou en pause : le matériel ne transfère rien. */
     if (!ch->io.processing ||
         (ch->regs[DBDMA_STATUS] & (RUN | ACTIVE)) != (RUN | ACTIVE)) {
+        screamer_dma_clock_stop(s);
         return;
     }
     /*
@@ -397,6 +449,25 @@ static void screamer_pull_deferred(ScreamerState *s)
         }
     }
     DBDMA_kick(container_of(ch, DBDMAState, channels[ch->channel]));
+}
+
+static void screamer_dma_tick(void *opaque)
+{
+    ScreamerState *s = opaque;
+    DBDMA_channel *ch = s->io.channel;
+
+    if (!s->dma_clock_running) {
+        return;
+    }
+    if (!ch || (ch->regs[DBDMA_STATUS] & (RUN | ACTIVE)) != (RUN | ACTIVE)) {
+        screamer_dma_clock_stop(s);
+        return;
+    }
+    screamer_pull_deferred(s);
+    if (s->dma_clock_running) {
+        timer_mod(s->dma_timer, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL) +
+                               SCREAMER_DMA_TICK_NS);
+    }
 }
 
 static int screamer_queued(const ScreamerState *s)
@@ -533,6 +604,7 @@ static void screamer_update_settings(ScreamerState *s)
         return;
     }
 
+    screamer_dma_clock_stop(s);
     s->wpos = 0;
     s->rpos = 0;
     s->running = 0;
@@ -599,6 +671,7 @@ static void screamer_realizefn(DeviceState *dev, Error **errp)
         return;
     }
 
+    s->dma_timer = timer_new_ns(QEMU_CLOCK_VIRTUAL, screamer_dma_tick, s);
     s->rate = 44100;
     screamer_update_settings(s);
 }
@@ -774,6 +847,16 @@ static void screamer_initfn(Object *obj)
     sysbus_init_irq(d, &s->dma_rx_irq);
 }
 
+static void screamer_finalize(Object *obj)
+{
+    ScreamerState *s = SCREAMER(obj);
+
+    screamer_dma_clock_stop(s);
+    if (s->dma_timer) {
+        timer_free(s->dma_timer);
+    }
+}
+
 static const Property screamer_properties[] = {
     DEFINE_AUDIO_PROPERTIES(ScreamerState, audio_be),
 };
@@ -795,6 +878,7 @@ static const TypeInfo screamer_type_info = {
     .parent = TYPE_SYS_BUS_DEVICE,
     .instance_size = sizeof(ScreamerState),
     .instance_init = screamer_initfn,
+    .instance_finalize = screamer_finalize,
     .class_init = screamer_class_init,
 };
 

@@ -1,0 +1,40 @@
+Experience ECARTEE, 05/12/2026 : amorce silencieuse avant la premiere lecture DMA.
+S applique APRES diag-itunes-0512.patch. SCREAMER_DIAG_PRIME=1.
+Elle aggrave les coupures iTunes : ne pas appliquer au binaire quotidien.
+Voir docs/chantiers/coreimage.md.
+
+--- a/hw/audio/screamer.c
++++ b/hw/audio/screamer.c
+@@ -98,6 +98,7 @@
+ } ScreamerDiag;
+ 
+ static ScreamerDiag diag;
++static bool diag_prime_pending;
+ 
+ static bool screamer_diag_active(ScreamerState *s)
+ {
+@@ -302,6 +303,14 @@
+     SCREAMER_DPRINTF("DMA TX transfer: addr %" HWADDR_PRIx
+                      " len: %x\n", io->addr, io->len);
+ 
++    /* Experience seulement : retarder la prelecture initiale avec une
++     * reserve silencieuse, sans avancer le compteur DMA. */
++    if (diag_prime_pending && s->samples > 0) {
++        memset(s->mixbuf, 0, (size_t)s->samples << s->shift);
++        s->wpos = s->rpos + s->samples;
++        s->running = 1;
++        diag_prime_pending = false;
++    }
+     memcpy(&s->io, io, sizeof(DBDMA_io));
+     s->io_cmdptr = ((DBDMA_channel *)io->channel)->regs[DBDMA_CMDPTR_LO];
+ 
+@@ -936,6 +945,9 @@
+      */
+     case FRAME_CNT_REG:
+         screamer_diag_mark(s, "FCW", val & 0xffffffff);
++        if (getenv("SCREAMER_DIAG_PRIME") && val == 0) {
++            diag_prime_pending = true;
++        }
+         s->regs[addr] = val & 0xffffffff;
+         break;
+     default:

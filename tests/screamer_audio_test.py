@@ -9,7 +9,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parent.parent
 source = (ROOT / 'patches/screamer/screamer.c').read_text()
-callback = source[source.index('static void screamer_pull_deferred('):source.index('static void screamer_update_settings(')]
+pull = source[source.index('static void screamer_pull_deferred('):source.index('static void screamer_dma_tick(void *opaque)\n{')]
+callback = source[source.index('static int screamer_queued('):source.index('static void screamer_update_settings(')]
 stub = r'''
 #include <assert.h>
 #include <stdbool.h>
@@ -92,6 +93,7 @@ static void pmac_screamer_tx_transfer(ScreamerState *s) {
   }
 }
 static void DBDMA_kick(DBDMAState *s) { (void)s; ++kicks; }
+static void screamer_dma_clock_stop(ScreamerState *s) { (void)s; }
 '''
 test = r'''
 int main(void) {
@@ -194,7 +196,7 @@ int main(void) {
 with tempfile.TemporaryDirectory(prefix='screamer-audio-') as d:
     c = Path(d)/'test.c'
     exe = Path(d)/'test'
-    c.write_text(stub + callback + test)
+    c.write_text(stub + pull + callback + test)
     subprocess.run([os.environ.get('CC','cc'), '-std=c11', '-Wall', '-Wextra', '-Werror', '-Wno-sign-compare', str(c), '-o', str(exe)], check=True)
     subprocess.run([str(exe)], check=True)
 
@@ -271,8 +273,14 @@ struct DBDMA_io {
 #define FRAME_CNT_REG 5
 typedef struct {
   int samples; unsigned shift; uint32_t wpos, rpos; uint8_t *mixbuf; DBDMA_io io;
-  bool io_ended; unsigned regs[6];
+  bool io_ended; unsigned regs[6]; uint64_t dma_frames;
 } ScreamerState;
+/* Le test d'anneau exerce les copies et leurs limites avec le crédit acquis. */
+static void screamer_dma_clock_start(ScreamerState *s) { (void)s; }
+static uint64_t screamer_dma_available(const ScreamerState *s) {
+  (void)s;
+  return UINT64_MAX;
+}
 static uint8_t guest[64];
 static int ends;
 static void endfn(DBDMA_io *io) { (void)io; ends++; }

@@ -158,6 +158,26 @@ La fenêtre temporelle détectée pour Doom 3 ne représente pas tout le palier
 ultérieur : ses 27,8 ms/image ne constituent pas une mesure de vitesse comparable
 aux parties historiques. Aucun gain de vitesse n'est revendiqué par ce lot.
 
+[A] Colin McRae a été repris après un passage interactif de l'utilisateur,
+puis mesure automatique immobile au départ : **81,7 ms/image, zéro repli**.
+Sa preuve d'image reste ouverte : `qgpu_replay` échoue à initialiser OpenGL.
+Le journal APT montre une mise à jour NVIDIA entre **18 h 33 min 46 s et
+18 h 39 min 33 s** : module chargé **595.99.02**, bibliothèques installées
+**595.112.07** (`nvidia-smi` : driver/library version mismatch). Les quatre
+premiers rejeux avaient passé avant cette mise à jour (journal
+`bench/coreimage-0512/matrice-apres.log`). Une réanalyse après la mise à jour
+échoue sur tous les jeux dès l'initialisation : le tableau courant est donc
+rouge, sans invalider les preuves antérieures conservées dans le journal.
+Après redémarrage du **PC hôte**, relancer seulement :
+
+```sh
+python3 tools/matrice/matrice.py --analyse bench/matrice/coreimage-0512-apres
+```
+
+Les vidages et captures sont conservés ; aucune nouvelle partie n'est
+nécessaire pour cette preuve. La VM quotidienne reste démarrée sur son
+processus QEMU existant, qui conserve les anciennes bibliothèques en mémoire.
+
 ## Suite et fermeture
 
 - Limite rectangle corrigée et éprouvée ; poursuivre les statistiques natives

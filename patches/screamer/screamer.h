@@ -31,6 +31,7 @@
 #include "hw/core/sysbus.h"
 #include "hw/ppc/mac_dbdma.h"
 #include "qemu/audio.h"
+#include "qemu/timer.h"
 
 #define TYPE_SCREAMER "screamer"
 OBJECT_DECLARE_SIMPLE_TYPE(ScreamerState, SCREAMER)
@@ -60,6 +61,12 @@ struct ScreamerState {
     uint32_t rpos;
     /* 0 : on attend la réserve avant de jouer. 1 : on joue jusqu'à la vidange. */
     int running;
+
+    /* Horloge de lecture DMA, independante des quanta du backend audio. */
+    QEMUTimer *dma_timer;
+    int64_t dma_epoch_ns;
+    uint64_t dma_frames;
+    bool dma_clock_running;
 
     uint32_t bpos;
     uint32_t ppos;

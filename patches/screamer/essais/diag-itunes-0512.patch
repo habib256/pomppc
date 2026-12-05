@@ -1,0 +1,324 @@
+Diagnostic iTunes Tiger, 05/12/2026. Non applique par le build normal.
+
+Cible : QEMU 11.1.4 avec patches/screamer/screamer.c de POMPPC,
+SHA256 55dc03d19cb409033423f42450063715008bc1d08ed41c8cba8d20f17e3aaa30. Recompile uniquement ce device pour un binaire
+de diagnostic. SCREAMER_DIAG=<journal>, 1800 s, 64 details/s ; compteurs
+agreges chaque seconde. SCREAMER_DIAG_RING=512..8192 est une experience,
+pas un correctif. Defaut 8192 inchange. Voir docs/chantiers/coreimage.md.
+
+--- a/hw/audio/screamer.c
++++ b/hw/audio/screamer.c
+@@ -40,6 +40,7 @@
+ 
+ #include "qemu/osdep.h"
+ #include "qemu/error-report.h"
++#include "qapi/error.h"
+ #include "qemu/audio.h"
+ #include "hw/core/irq.h"
+ #include "qemu/audio.h"
+@@ -80,6 +81,121 @@
+ /* Audio */
+ static const char *s_spk = "screamer";
+ 
++/* Diagnostic local : une voix Screamer, 1800 s, 64 événements/s au plus. */
++#define SCREAMER_DIAG_SECONDS 1800
++#define SCREAMER_DIAG_EVENTS 64
++
++typedef struct ScreamerDiag {
++    FILE *file;
++    ScreamerState *owner;
++    int64_t epoch_ns, second;
++    uint64_t dma, dma_zero, pcm, pad;
++    uint64_t prev_dma, prev_zero, prev_pcm, prev_pad;
++    uint64_t zero_start;
++    uint32_t zero_fc, zero_cmdptr;
++    hwaddr zero_addr;
++    unsigned zero_len, events, suppressed, ring_frames;
++} ScreamerDiag;
++
++static ScreamerDiag diag;
++
++static bool screamer_diag_active(ScreamerState *s)
++{
++    int64_t now, second;
++
++    if (!diag.file || diag.owner != s) {
++        return false;
++    }
++    now = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++    second = (now - diag.epoch_ns) / 1000000000;
++    if (second != diag.second) {
++        fprintf(diag.file,
++                "SEC end=%" PRId64 "ms dma=%" PRIu64 " dma_zero=%" PRIu64
++                " pcm=%" PRIu64 " pad=%" PRIu64 " total_dma=%" PRIu64
++                " total_out=%" PRIu64 " open_zero=%u dropped=%u\n",
++                (now - diag.epoch_ns) / 1000000, diag.dma - diag.prev_dma,
++                diag.dma_zero - diag.prev_zero, diag.pcm - diag.prev_pcm,
++                diag.pad - diag.prev_pad, diag.dma, diag.pcm + diag.pad,
++                diag.zero_len, diag.suppressed);
++        fflush(diag.file);
++        diag.second = second;
++        diag.prev_dma = diag.dma;
++        diag.prev_zero = diag.dma_zero;
++        diag.prev_pcm = diag.pcm;
++        diag.prev_pad = diag.pad;
++        diag.events = 0;
++        diag.suppressed = 0;
++    }
++    if (second >= SCREAMER_DIAG_SECONDS) {
++        fclose(diag.file);
++        diag.file = NULL;
++        return false;
++    }
++    return true;
++}
++
++static bool screamer_diag_event(void)
++{
++    if (diag.events >= SCREAMER_DIAG_EVENTS) {
++        diag.suppressed++;
++        return false;
++    }
++    diag.events++;
++    return true;
++}
++
++static void screamer_diag_dma(ScreamerState *s, DBDMA_io *io,
++                             int idx, int samples)
++{
++    int i, pos = idx;
++
++    for (i = 0; i < samples; i++) {
++        uint32_t pcm;
++
++        memcpy(&pcm, &s->mixbuf[pos << s->shift], sizeof(pcm));
++        if (pcm == 0) {
++            if (!diag.zero_len) {
++                diag.zero_start = diag.dma + i;
++                diag.zero_fc = s->regs[FRAME_CNT_REG] + i;
++                diag.zero_cmdptr = s->io_cmdptr;
++                diag.zero_addr = io->addr + (i << s->shift);
++            }
++            diag.zero_len++;
++            diag.dma_zero++;
++        } else if (diag.zero_len) {
++            if (diag.zero_len >= s->rate / 250 && screamer_diag_event()) {
++                fprintf(diag.file,
++                        "DMA_ZERO vns=%" PRId64 " start=%" PRIu64
++                        " len=%u fc=%u cmdptr=%08x addr=%" HWADDR_PRIx "\n",
++                        qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), diag.zero_start,
++                        diag.zero_len, diag.zero_fc, diag.zero_cmdptr,
++                        diag.zero_addr);
++            }
++            diag.zero_len = 0;
++        }
++        if (++pos == s->samples) {
++            pos = 0;
++        }
++    }
++    diag.dma += samples;
++}
++
++static void screamer_diag_mark(ScreamerState *s, const char *event,
++                              uint32_t value)
++{
++    if (diag.file && screamer_diag_active(s)) {
++        diag.zero_len = 0;
++        if (screamer_diag_event()) {
++            fprintf(diag.file,
++                    "%s vns=%" PRId64 " value=%u old_fc=%u rate=%u"
++                    " dma=%" PRIu64 " out=%" PRIu64 "\n",
++                    event, qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), value,
++                    s->regs[FRAME_CNT_REG], s->rate, diag.dma,
++                    diag.pcm + diag.pad);
++        }
++    }
++}
++
+ static void screamer_tx_copy(ScreamerState *s, DBDMA_io *io, int samples)
+ {
+     int idx, first;
+@@ -102,6 +218,10 @@
+ 
+     SCREAMER_DPRINTF("DMA actually transferred 0x%x, wpos is %d\n", samples << s->shift, s->wpos);
+ 
++    if (diag.file && screamer_diag_active(s)) {
++        screamer_diag_dma(s, io, idx, samples);
++    }
++
+     io->addr += (samples << s->shift);
+     io->len -= (samples << s->shift);
+     s->wpos += samples;
+@@ -157,6 +277,19 @@
+     /* Continue DBDMA if we have completed the transfer, otherwise defer */
+     if (io->len == 0) {
+         SCREAMER_DPRINTF("-> End of transfer\n");
++        DBDMA_channel *ch = io->channel;
++
++        if (diag.file && ch &&
++            (le16_to_cpu(ch->current.command) & (INTR_MASK | WAIT_MASK)) ==
++                (INTR_ALWAYS | WAIT_NEVER) &&
++            screamer_diag_active(s) && screamer_diag_event()) {
++            fprintf(diag.file,
++                    "DMA_END_IRQ vns=%" PRId64 " cmdptr=%08x fc=%u"
++                    " dma=%" PRIu64 " pcm=%" PRIu64 " out=%" PRIu64 "\n",
++                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),
++                    ch->regs[DBDMA_CMDPTR_LO], s->regs[FRAME_CNT_REG],
++                    diag.dma, diag.pcm, diag.pcm + diag.pad);
++        }
+         s->io_ended = true;
+         io->dma_end(io);
+     }
+@@ -422,10 +555,12 @@
+     return prime < half ? prime : half;
+ }
+ 
+-static void screamer_write_silence(ScreamerState *s, int *free_b)
++static void screamer_write_silence(ScreamerState *s, int *free_b,
++                                   bool was_running)
+ {
+     uint8_t silence[256];
+     unsigned frame = 1u << s->shift;
++    int requested = *free_b;
+ 
+     memset(silence, 0, sizeof(silence));
+     while (*free_b >= (int)frame) {
+@@ -445,6 +580,23 @@
+         }
+         *free_b -= (int)accepted;
+     }
++    if (diag.file && requested != *free_b && screamer_diag_active(s)) {
++        unsigned padding = (requested - *free_b) >> s->shift;
++        DBDMA_channel *ch = s->io.channel;
++
++        if ((was_running || screamer_queued(s) > 0) && screamer_diag_event()) {
++            fprintf(diag.file,
++                    "PAD vns=%" PRId64 " out=%" PRIu64 " dma=%" PRIu64
++                    " len=%u free_b=%d queued=%d was_running=%d io_len=%d"
++                    " status=%08x processing=%d cmdptr=%08x fc=%u\n",
++                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), diag.pcm + diag.pad,
++                    diag.dma, padding, requested, screamer_queued(s), was_running,
++                    s->io.len, ch ? ch->regs[DBDMA_STATUS] : 0,
++                    ch ? ch->io.processing : 0,
++                    ch ? ch->regs[DBDMA_CMDPTR_LO] : 0, s->regs[FRAME_CNT_REG]);
++        }
++        diag.pad += padding;
++    }
+ }
+ 
+ static void screamerspk_callback(void *opaque, int free_b)
+@@ -498,6 +650,9 @@
+              * rest, do not replace it with silence, and do not spin. The frame
+              * counter follows the DMA (screamer_tx_copy), not this output. */
+             samples = (unsigned)(accepted >> s->shift);
++            if (diag.file && screamer_diag_active(s)) {
++                diag.pcm += samples;
++            }
+             s->rpos += samples;
+             free_b -= (int)accepted;
+             if (accepted < requested) {
+@@ -515,10 +670,12 @@
+      * in a stream whose next DBDMA command is only a moment late. Silence is
+      * not guest audio, so the frame counter stays put. */
+     if (!s->running || screamer_queued(s) == 0) {
++        bool was_running = s->running;
++
+         if (screamer_queued(s) == 0) {
+             s->running = 0;
+         }
+-        screamer_write_silence(s, &free_b);
++        screamer_write_silence(s, &free_b, was_running);
+     }
+ }
+ 
+@@ -527,6 +684,8 @@
+     struct audsettings as = { s->rate, 2, AUDIO_FORMAT_S16,
+         1 };
+ 
++    screamer_diag_mark(s, "SETTINGS", s->rate);
++
+     s->voice = audio_be_open_out(s->audio_be, s->voice, s_spk, s, screamerspk_callback, &as);
+     if (!s->voice) {
+         error_report("%s: could not open voice", s_spk);
+@@ -541,7 +700,7 @@
+     s->shift = 2;
+     /* Taille fixe : la caler sur un seul tampon hôte supprime toute réserve
+      * et bloque l'écriture dès que la lecture a avancé sans tout vider. */
+-    s->samples = SCREAMER_RING_FRAMES;
++    s->samples = diag.ring_frames ? diag.ring_frames : SCREAMER_RING_FRAMES;
+     s->mixbuf = g_malloc0((size_t)s->samples << s->shift);
+ 
+     audio_be_set_active_out(s->audio_be, s->voice, true);
+@@ -594,11 +753,37 @@
+ static void screamer_realizefn(DeviceState *dev, Error **errp)
+ {
+     ScreamerState *s = SCREAMER(dev);
++    const char *path;
+ 
+     if (!audio_be_check(&s->audio_be, errp)) {
+         return;
+     }
+ 
++    path = getenv("SCREAMER_DIAG_RING");
++    if (path && *path &&
++        (qemu_strtoui(path, NULL, 10, &diag.ring_frames) ||
++         diag.ring_frames < 512 || diag.ring_frames > SCREAMER_RING_FRAMES)) {
++        error_setg(errp, "SCREAMER_DIAG_RING must be an integer from 512 to %u",
++                   SCREAMER_RING_FRAMES);
++        return;
++    }
++
++    path = getenv("SCREAMER_DIAG");
++
++    if (path && *path && !diag.owner) {
++        diag.file = fopen(path, "w");
++        if (diag.file) {
++            diag.owner = s;
++            diag.epoch_ns = qemu_clock_get_ns(QEMU_CLOCK_REALTIME);
++            fprintf(diag.file, "SCREAMER_DIAG vns=%" PRId64 " ring=%u\n",
++                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL),
++                    diag.ring_frames ? diag.ring_frames : SCREAMER_RING_FRAMES);
++        } else {
++            error_report("screamer: cannot open diagnostic file '%s': %s",
++                         path, strerror(errno));
++        }
++    }
++
+     s->rate = 44100;
+     screamer_update_settings(s);
+ }
+@@ -692,8 +877,17 @@
+         break;
+     case CLIP_CNT_REG:
+     case BYTE_SWAP_REG:
++        val = s->regs[addr];
++        break;
+     case FRAME_CNT_REG:
+         val = s->regs[addr];
++        if (diag.file && screamer_diag_active(s) && screamer_diag_event()) {
++            fprintf(diag.file,
++                    "FCR vns=%" PRId64 " value=%u dma=%" PRIu64
++                    " pcm=%" PRIu64 " out=%" PRIu64 " queued=%u\n",
++                    qemu_clock_get_ns(QEMU_CLOCK_VIRTUAL), val, diag.dma,
++                    diag.pcm, diag.pcm + diag.pad, s->wpos - s->rpos);
++        }
+         break;
+     default:
+         qemu_log_mask(LOG_UNIMP,
+@@ -731,6 +925,8 @@
+     case CODEC_STAT_REG:
+     case CLIP_CNT_REG:
+     case BYTE_SWAP_REG:
++        s->regs[addr] = val & 0xffffffff;
++        break;
+     /*
+      * Le pilote de Tiger remet le compteur de trames à 0 au démarrage du
+      * moteur, juste avant de lancer le DMA au début de son tampon. Ignorée,
+@@ -739,6 +935,7 @@
+      * screamer_tx_copy).
+      */
+     case FRAME_CNT_REG:
++        screamer_diag_mark(s, "FCW", val & 0xffffffff);
+         s->regs[addr] = val & 0xffffffff;
+         break;
+     default:

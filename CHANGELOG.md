@@ -9,6 +9,15 @@ de commit et dans `docs/`.
 
 ## Depuis la 0.4.2 (non publié)
 
+**Craquements iTunes corrigés sur le PC (05/12).** Screamer avance désormais le DMA au rythme du
+temps virtuel et de la fréquence audio, avec un timer de service de 1 ms, indépendamment des demandes
+par blocs du backend. Anneau 8192 et réglages PulseAudio inchangés. Avant : coupures de PCM lues
+en mémoire invitée, IRQ de tour à 361–382 ms pour 371,52 ms nominales. Prototype : 76,437 s sans
+coupure et écoute propre confirmée ; binaire rapide intégré : 81,483 s sans silence ≥1 ms avec
+animations iTunes. Harnais : 358 OK / zéro échec / sept ignorés. Tests de crédit DMA, IRQ,
+pause/reprise et arithmétique ajoutés. M4 à éprouver. Voir `docs/audio-stabilite.md`.
+
+
 **Limite rectangle OpenGL corrigée (05/12, PC), plugin `20261205-ci-rectlimit`.** La requête publique
 `GL_MAX_RECTANGLE_TEXTURE_SIZE` lisait zéro : le champ u32 de GLEngine est désormais renseigné comme
 la borne interne. `rect` et `rectfp` passent ; nouveau banc Core Image CPU/CGL et comparateur strict.

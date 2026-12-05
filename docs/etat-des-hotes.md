@@ -65,7 +65,35 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 05/12/2026, 17 h 00 (QEMU 11.1.4, plugin `20261205-pixelzoom`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
+## 2. PC x86-64 : état au 05/12/2026, 18 h 45 (QEMU 11.1.4, plugin `20261205-ci-rectlimit`, cadence DMA indépendante ; VM quotidienne sur le rapide PGO)
+
+**Séance du 05/12, Core Image et iTunes (Astra principal, agents Sol à la demande de l'utilisateur).**
+
+- **Core Image engagé** : limite rectangle publique corrigée (`cfg+0xe8`, 2048 en application),
+  `gltest rect` échoue avant puis `rect`/`rectfp` passent. Banc `citest.m` : quatre scènes CPU/CGL
+  identiques à l'octet, mais filtres toujours sur CPU. Obstacles documentés : renderer inconnu,
+  masque hors écran nul et statistiques natives ARB encore déléguées au logiciel Apple.
+  Voir `docs/chantiers/coreimage.md`. Scrapling furtif installé dans `~/src/scrapling` et utilisé
+  pour les sources primaires ; aucune dépendance ajoutée au produit.
+- **Son iTunes corrigé** : DMA cadencé par le temps virtuel, service 1 ms ; anneau 8192 et réglages
+  PulseAudio inchangés. Prototype : 76,437 s sans coupure, écoute propre confirmée par l'utilisateur.
+  Rapide intégré : 81,483 s sans silence ≥1 ms, animations actives. Tests : 358 OK, zéro échec,
+  sept ignorés ; comparateur Core Image : quatre tests OK. Voir `docs/audio-stabilite.md`.
+- **Installation PC** : référence et rapide reconstruits (PGO du 04/12 réutilisé), plugin installé
+  dans la quotidienne et `disks/prebuilt` aligné ; sauvegarde invitée `/var/tmp/avant-ci-0512/`,
+  sauvegarde précompilés `bench/coreimage-0512/prebuilt-avant-ci.tar`. Dix MP3 CC BY 4.0 dans
+  iTunes, liste **POMPPC — tests visuels**, crédits sous `~/Music/POMPPC tests/music/`.
+- **Recette jeux** : mb/zen/d3/ut en fenêtre, images justes et zéro repli avant 18 h 28.
+  Colin McRae repris automatiquement après le passage interactif de l'utilisateur : 81,7 ms/image,
+  zéro repli, mais preuve d'image bloquée par la mise à jour NVIDIA de l'hôte (18 h 33–18 h 39).
+  Module 595.99.02 encore chargé, bibliothèques 595.112.07 ; nouveaux contextes EGL impossibles.
+  **Après redémarrage du PC**, refaire `python3 tools/matrice/matrice.py --analyse bench/matrice/coreimage-0512-apres`
+  sur les vidages conservés. Une réanalyse immédiate échoue aussi pour les quatre jeux déjà validés ;
+  leur verdict initial est conservé dans `bench/coreimage-0512/matrice-apres.log`. Aucun gain de
+  vitesse revendiqué ; fenêtre détectée de Doom 3 non comparable aux parties historiques.
+  Tiger est laissé au bureau après le redémarrage invité de fin de banc, QEMU toujours actif.
+- **M4 restant** : reconstruire QEMU avec le nouveau Screamer, installer le plugin commun ;
+  éprouver son/arrêt/reprise et matrice. Aucune mesure CoreAudio/M4 faite dans cette séance.
 
 **Séance du 04/12, demande de l'utilisateur : « mets à jour QEMU et tout le reste, puis stabilisation, puis optimisation ».**
 Implémentation par sous-agents Opus, mesures et commits par la session principale.

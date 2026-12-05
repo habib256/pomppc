@@ -160,3 +160,91 @@ pas établie ; ce n'est pas la saccade.
 | `tools/son/resume.py`, `bilan.py`, `zpos.py` | lecture du journal `SCREAMER_DIAG` |
 | `tools/son/pcm.py` | trous, creux et sauts du PCM (`SCREAMER_PCM`), extrait WAV |
 | `tools/son/iot.py` | résumé d'`iotrace.csv` |
+
+## Craquements iTunes et cadence du DMA (05/12/2026, PC)
+
+[A] Sous Tiger 10.4.11, iTunes 6.0.4 lisant « Dark Dance » produit 303 coupures
+stéréo d'au moins 4 ms dans 53,248 s de PCM QEMU, soit 4,072 s hors silence final.
+La sortie PipeWire reproduit 146 des 147 coupures à 0,414 ms près, à part le
+préfixe silencieux de sa capture. Avec le visualiseur confirmé actif, une
+prise instrumentée attribue les 49 coupures (619,82 ms sur 26,912 s) aux zéros
+lus par le DMA en mémoire invitée, aux mêmes positions et durées à la trame
+près. Screamer n'insère aucun silence pendant cette prise. Le compteur de
+trames suit le DMA et sa remise à zéro est effective. Sur un passage commun
+du morceau, les prises donnent 82 coupures avec visualiseur et zéro sans.
+Une salve se produit aussi sans visualiseur, avant ce passage.
+
+[A] La trace simultanée d'iTunes retrouve, dans une prise de démarrage, 25
+trous sur 27 dont le début précède exactement de 512 trames un saut positif
+de `out_st`. Vingt et un trous finissent exactement au `out_st` d'après-saut.
+Les callbacks d'après-saut appariés gardent entre 6,593 et 12,403 ms de marge.
+Cette trace mesure les temps et les positions de l'IOProc, sans mesurer le
+contenu du tampon qu'il produit.
+
+[B] Pour Tiger 10.4.11 PowerPC, le pilote date le tour du tampon à l'IRQ DMA
+et lit le compteur de trames modulo 16 384. Le calcul du délai du watchdog
+prend l'horodatage du dernier tour, la position cible, l'intervalle par trame
+et une marge. Quand il doit traiter un tampon absent, son rappel appelle le
+traitement de sortie sans données client, avance d'un tampon et réarme le
+délai. [Publication Apple 10.4.11 PowerPC](https://github.com/apple-oss-distributions/distribution-macOS/tree/mac-os-x-10411ppc),
+[AppleOnboardAudio `d4c5dd0`, pilote DMA](https://github.com/apple-oss-distributions/AppleOnboardAudio/blob/d4c5dd020751c2a95033d8263e5afb5612f673bf/AppleLegacyAudio/AppleDBDMAAudio/Apple02DBDMAAudioDMAEngine.cpp#L40),
+[IOAudioFamily `72cd55b`, calcul du délai](https://github.com/apple-oss-distributions/IOAudioFamily/blob/72cd55bec4a0b76538a331bde5991c7ca808b692/IOAudioEngine.cpp#L1899),
+[traitement du watchdog](https://github.com/apple-oss-distributions/IOAudioFamily/blob/72cd55bec4a0b76538a331bde5991c7ca808b692/IOAudioEngineUserClient.cpp#L1520).
+
+[F] Une IRQ avancée peut déplacer l'estimation temporelle du HAL et déclencher
+le watchdog trop tôt. Les salves mesurées et les sources Apple donnent des
+indices distincts pour cette hypothèse. Il manque un relevé des rappels du
+watchdog avec leur échéance, leur position PCM et l'IRQ correspondante pour
+attribuer les zéros à ce chemin dans iTunes.
+
+[A] Essais instrumentés, QEMU 11.1.4, PC, disque quotidien. À 44,1 kHz, un tour
+de 16 384 trames dure nominalement 371,519 ms.
+
+| Réglage | Première IRQ après remise à zéro | Intervalles IRQ suivants, min./médiane/max. | PCM et trace iTunes |
+|---|---:|---:|---|
+| Anneau 8 192, timer audio 10 ms | 186,817 ms | 360,826 / 371,077 / 381,781 ms | 31 coupures en 104,192 s, toutes au démarrage |
+| Anneau 2 048, même timer | 323,769 ms | 360,815 / 371,121 / 382,088 ms | 33 coupures en 102,411 s, dont un saut tardif exactement égal au trou DMA de 525 trames |
+| Anneau 8 192 prérempli de silence, même timer | 367,517 ms | 360,792 / 371,076 / 382,001 ms | 610 coupures en 92,971 s, dont 536 après 10 s |
+| Anneau 8 192, timer audio ramené à 1 ms | 185,935 ms | 361,937 / 373,116 / 374,604 ms | 528 coupures en 160,757 s, dont 491 après 10 s |
+| Horloge DMA indépendante, anneau 8 192, timer audio 10 ms | 372,386 ms | 370,605 / 371,518 / 372,491 ms | Aucune coupure en 76,437 s, trois trames stéréo nulles isolées |
+
+Réduire l'anneau décale la première IRQ et laisse des coupures. L'amorçage
+silencieux rapproche cette IRQ de la durée d'un tour et rend les coupures
+récurrentes. Dans cet essai aggravé, les 38 salves suivent exactement les 38
+tours courts de moins de 366 ms. L'association n'est pas systématique dans
+les prises sans amorçage. Le timer audio à 1 ms laisse des tours courts. Les
+58 tours courts de cet essai correspondent tous à 15 994 trames acceptées par
+le mélangeur, environ 34 groupes de 470,4 trames à 44,1 kHz. Un relevé direct
+ultérieur par `pw-top` donne 256 trames à 48 kHz pour la sortie active, soit
+235,2 trames à 44,1 kHz. Les groupes de 470,4 équivalent à deux de ces quanta.
+Le quantum des premières prises n'a pas été mesuré. Une prise par réglage ne
+suffit pas à établir un effet moyen du timer ou de la taille de l'anneau.
+
+Le correctif dans `patches/screamer/screamer.c` et `.h` sépare l'avancement du
+DMA de la demande du backend. Le crédit de lecture est calculé à partir du
+temps virtuel écoulé et de la fréquence du périphérique. Un timer DMA de 1 ms
+relance les transferts différés. L'anneau de 8 192 trames absorbe les demandes
+par blocs du backend audio. Dans la prise du prototype avec les animations,
+les 205 intervalles IRQ couvrent chacun 16 384 trames et leur médiane atteint
+371,518 ms. Le PCM accepté reste livré par blocs, mais le WAV ne contient
+aucun silence d'au moins 1 ms. iTunes ne signale qu'un saut initial, au moment
+de l'activation du visualiseur, puis aucun sur la suite. [A] L'utilisateur
+confirme le résultat à l'écoute. Le binaire rapide du PC a été reconstruit
+avec le correctif. Une prise du **binaire rapide de production**, sans instrumentation
+ni réglage audio spécial, donne ensuite **81,483 s à 44,1 kHz sans silence
+d'au moins 1 ms**, maximum une trame stéréo nulle isolée, animations actives
+(`itunes-production-playing.wav`, `production-pcm.txt`). Le harnais donne
+358 tests OK, zéro échec, sept ignorés ; `screamer_clock_test.py` éprouve le
+crédit temporel, les IRQ malgré les demandes hôte par blocs, la pause/reprise,
+la pression de l'anneau et l'absence de dérive d'arrondi. La validation sur
+M4 reste à faire.
+
+Captures WAV, journaux de diagnostic, CSV iTunes et relevé `pw-top` dans
+`bench/coreimage-0512/`. Rapport et scripts reproductibles dans
+`bench/coreimage-0512/audio-analysis/`. Sources Apple épinglées conservées
+localement dans `bench/coreimage-0512/sources/audio/`.
+
+Recette jeux du lot : mb/zen/d3/ut en fenêtre, images justes et zéro repli.
+CMR : 81,7 ms/image et zéro repli ; son rejeu d'image est bloqué par le
+changement de version NVIDIA en séance (module/bibliothèques incompatibles).
+Voir `docs/chantiers/coreimage.md`, section « Recette du lot intégré ».

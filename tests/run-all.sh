@@ -98,6 +98,7 @@ else
   noop "portes longues : Mac arm64 et sources QEMU requis"
 fi
 if python3 tests/screamer_audio_test.py; then ok "Screamer et profil audio stable"; else ko "Screamer et profil audio stable"; fi
+if python3 tests/screamer_clock_test.py; then ok "Horloge DMA Screamer"; else ko "Horloge DMA Screamer"; fi
 if [ -x frontend/build/pointer_test ]; then
   if frontend/build/pointer_test; then ok "souris fenêtre/plein écran"; else ko "souris fenêtre/plein écran"; fi
 else

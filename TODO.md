@@ -41,7 +41,7 @@ de travail sont dans `docs/etat-des-hotes.md` §1, la référence validée au §
 ## Actifs
 
 **Sur les deux hôtes**
-- [ ] **[Core Image / iTunes] Implémentation engagée sur le PC** : banc CPU/CGL, limite rectangle publique corrigée ; sélection du renderer, statistiques natives des programmes et cibles intermédiaires à terminer. Son iTunes : cadence DMA indépendante du backend, prototype propre à la mesure et à l’écoute, binaire intégré sans coupure sur 81,5 s ; validation M4 restante. **Fermeture :** filtres réellement sur qgpu, pixels justes, matrice et parité M4 ; son continu prouvé et écouté. [Fiche](docs/chantiers/coreimage.md)
+- [ ] **[Core Image / iTunes] Implémentation engagée sur le PC** : banc CPU/CGL, limite rectangle publique corrigée ; sélection du renderer, statistiques natives des programmes et cibles intermédiaires à terminer. Son iTunes : cadence DMA indépendante du backend, prototype propre à la mesure et à l’écoute, binaire intégré sans coupure sur 81,5 s ; validation M4 restante. Recette : quatre jeux validés ; rejeu d’image CMR à refaire après redémarrage du PC (mise à jour NVIDIA en séance). **Fermeture :** filtres réellement sur qgpu, pixels justes, matrice et parité M4 ; son continu prouvé et écouté. [Fiche](docs/chantiers/coreimage.md)
 - [ ] **[Plugin] L'alléger, suite de PACKBITS, avis borné compris**. **Fermeture :** plugin sous 20 % du vCPU
   sur cmr et d3, aucun jeu en perte, matrice verte. [Fiche](docs/chantiers/alleger-plugin.md)
 
