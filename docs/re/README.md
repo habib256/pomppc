@@ -25,6 +25,7 @@ le restaurer depuis `~/src` par `zstd -dc /media/gistarcade/TEST/pomppc-re.tar.z
 | `moteur-multifil.md` | `kCGLCEMPEngine` (313) absent de Tiger 10.4.6 : GLEngine ne crée aucun fil, `CGLEnable(313)` → `kCGLBadEnumeration` (01/10) |
 | `version-extensions.md` | ce que la chaîne **tient** vraiment, fonction par fonction — d'où la version et les extensions annoncées ; table bit → extension corrigée par l'expérience |
 | `pixelstore.md` | l'état de `glPixelStorei` (`GC_PACK_*`, `GC_UNPACK_*`) dans le contexte de GLEngine, et le défaut de base (contexte du GLDriver) qui faisait planter `try_draw_pixels` (07/10) ; GLEngine identique en 10.4.6 et 10.4.11 |
+| `pixelzoom.md` | l'état de `glPixelZoom` (GS+0x2e48/0x2e4c), ce que fait iTunes Artwork (zoom (1, −1)), le quad zoomé du plugin et `glCopyPixels` remis à l'endroit (05/12) |
 | `glengine-exit-interpolateur.md` | `exit(1)` dans `_gleBuildInterpolateFunc` : pourquoi un repli vers le rendu d'Apple tue un jeu sous programme ARB (22/09) |
 | `glengine-tampon-coupe.md` | GLEngine coupe ses lots `GL_TRIANGLES` à cheval sur deux `BeginPrimitiveBuffer` (22-23/09) |
 | `bloc-changements-r4.md` | le bloc de changements de GLEngine, bit par bit (relevé R4, 24/09) |

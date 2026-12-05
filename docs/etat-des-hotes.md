@@ -65,7 +65,7 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 05/12/2026, 15 h 45 (QEMU 11.1.4, plugin `20261205-saver`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
+## 2. PC x86-64 : état au 05/12/2026, 16 h 50 (QEMU 11.1.4, plugin `20261205-pixelzoom` (branche `zoom-0512`, à relire), VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
 
 **Séance du 04/12, demande de l'utilisateur : « mets à jour QEMU et tout le reste, puis stabilisation, puis optimisation ».**
 Implémentation par sous-agents Opus, mesures et commits par la session principale.
@@ -102,13 +102,18 @@ Implémentation par sous-agents Opus, mesures et commits par la session principa
   `pc` du noyau dans les deux bras et un plantage du jeu avec `x-dbat-lite` : rien n'est départagé. Les « sans PTE » de cmr
   sont instruits (05/12, `pte-0512`) : xnu efface des PTE sans `tlbie` immédiat (`hw_rem_map`, blocs), le vérificateur juge
   trop tôt, **`x-tlb-precise` n'est pas en cause**. La panique avec les leviers reste inexpliquée.
+- **`glPixelZoom` honoré, iTunes Artwork à l'endroit** (05/12, branche `zoom-0512`, plugin **`20261205-pixelzoom`**,
+  MD5 `2a4639122a4dae44f2c0a5c837bbdad8`, installé sur la quotidienne, ancien dans `/var/tmp/avant-pixelzoom-0512/` de
+  l'invité ; `disks/prebuilt` non touché). Zoom relevé en GS+0x2e48/0x2e4c (`docs/re/pixelzoom.md`) ; `glCopyPixels`
+  couleur remis à l'endroit au passage. `gltest pixzoom` identique à Apple hors zooms fractionnaires ; matrice verte
+  (`bench/matrice/20261205-1609`) ; Flurry et les six `.slideSaver` justes (`bench/zoom-0512/`). **Restes** : zooms
+  fractionnaires (bords exacts) et profondeur/stencil zoomés (laissés à Apple) ; `disks/prebuilt` et M4.
 - **Économiseur d'écran blanc : corrigé** (05/12, signalé par l'utilisateur ; plugin **`20261205-saver`**, `bench/saver-0512/`).
   Cause : un contexte OpenGL à tampon unique (Flurry, iTunes Artwork) ne fait que des `glFlush`/`glFinish`, et sous Quartz
   Extreme le plugin ne présentait qu'à l'échange `Swap60` ; WindowServer composait le fond blanc. Correctif dans
   `pomppc_proc_pre`. Plugin compilé dans la VM de dev, installé sur la quotidienne (ancien dans `/var/tmp/avant-saver-0512/`
   de l'invité) et dans `disks/prebuilt`. Matrice verte (`bench/matrice/20261205-1505`, mb-pe au rejeu, aléa connu).
-  **Restes** : le message d'iTunes Artwork sort à l'envers (`glPixelZoom` ignoré, [F], sonde à faire dans la VM de dev) ;
-  les autres `.slideSaver` non joués un par un ; plein écran CGL à tampon unique non essayé ; date de la régression non
+  **Restes** : (message d'iTunes Artwork à l'envers : corrigé, entrée ci-dessus ; `.slideSaver` joués un par un) ; plein écran CGL à tampon unique non essayé ; date de la régression non
   cherchée (présumée : passage à Quartz Extreme, 29/10). Le bundle installé a été compilé avant un changement de
   commentaire : à recompiler pour un paquet.
 - **Endurance sur 11.1.4 faite** (05/12, `docs/endurance.md` §19) : 78 démarrages et 16 cycles de jeu, 0 incident, borne

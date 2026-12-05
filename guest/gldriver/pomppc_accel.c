@@ -174,7 +174,7 @@
 #define QGPU_NATTR_GEN(k)       QGPU_NA_GEN(k)
 #define QGPU_NATTR_NORMALIZED   QGPU_NA_NORMALIZED
 #endif
-#define POMPPC_PLUGIN_REV "20261205-saver"
+#define POMPPC_PLUGIN_REV "20261205-pixelzoom"
 /* A4 : bloc d'état allumé par défaut depuis l'A/B d'intégration du 30/09
    (bench/matrice/ab-geo-a4tout) ; POMPPC_GL_STATEBLK=0 l'éteint */
 #define STATEBLK_DEFAULT 1
@@ -493,6 +493,14 @@ static void buf_raw_invalidate_from(unsigned long from);
 #define GS_POLY_OFS_PT   0x317b
 #define GS_POLY_OFS_LINE 0x317c
 #define GS_LOGIC_OP      0x2e33
+/* [C] glPixelZoom, relevé le 05/12 dans GLEngine de Tiger 10.4.11 (scène gltest
+ * zoomsonde, un zoom par étape, diff des vidages GLTRACE_STATE sous le rendu
+ * d'Apple ; docs/re/pixelzoom.md) : deux flottants juste avant le bloc de
+ * glPixelStorei (GS+0x2e50), défaut 1.0. GLEngine tient aussi un octet de
+ * drapeaux en GS+0x30b6 (0x40 : facteur x ≠ 1, 0x80 : facteur y ≠ 1), que le
+ * plugin ne lit pas : les flottants suffisent. */
+#define GS_PIXEL_ZOOM_X  0x2e48   /* float : xfactor */
+#define GS_PIXEL_ZOOM_Y  0x2e4c   /* float : yfactor */
 /* ─── v8 : relevé le 18/09/2026 par la sonde « v8probe » de guest/gltest
  * (un réglage GL par glClear, diff des vidages par tools/re/diffstate.py ;
  * docs/re/etat-v8.md). Tous ces offsets ont été confirmés par un second
@@ -19683,12 +19691,74 @@ static void pix_punch_zero(PCtx *p)
     p->st[QGPU_SK_ALPHA_REF] = 0;
 }
 
+/* Facteurs de glPixelZoom (GS_PIXEL_ZOOM_X/Y). Rend 0 si l'un n'est pas un
+ * flottant raisonnable (NaN, infini, |z| ≥ 2^16) : l'appel part alors chez
+ * Apple, qui sait ce qu'il en fait. */
+static int pix_zoom(PCtx *p, float *zx, float *zy)
+{
+    const unsigned char *g = gls(p);
+    float x, y;
+    if (!g)
+        return 0;
+    x = GLD_F32(g, GS_PIXEL_ZOOM_X);
+    y = GLD_F32(g, GS_PIXEL_ZOOM_Y);
+    if (!(x > -65536.0f && x < 65536.0f && y > -65536.0f && y < 65536.0f))
+        return 0;
+    *zx = x;
+    *zy = y;
+    {
+        /* Trace (POMPPC_GL_NOTE) des quatre premiers zooms autres que 1 vus
+           par le processus : de quoi relire, dans l'invité, le zoom d'une
+           application (iTunes Artwork, docs/re/pixelzoom.md). */
+        static int said;
+        if ((x != 1.0f || y != 1.0f) && said < 4) {
+            said++;
+            gl_note("glPixelZoom(%g, %g) honoré par le quad de pixels\n", (double)x, (double)y);
+        }
+    }
+    return 1;
+}
+
 /* Quad fenêtre : a[1] est le sommet interne déjà transformé (V_X/V_Y pixels,
  * origine en bas). GLEngine le remplit dans _glDrawPixels_Exec (gctx+0x2e0
  * × viewport → r26). REPLACE, pas le texenv de l'appli.
- * punch : test alpha GREATER 0 (bits à 0 de glBitmap). */
+ * punch : test alpha GREATER 0 (bits à 0 de glBitmap).
+ *
+ * zx, zy : glPixelZoom (1, 1 pour glBitmap, qui ne se zoome pas).
+ * [B] OpenGL 1.4 § 3.6.4, p. 106 (Conversion to Fragments) : le groupe (n, m)
+ * de l'image (m = rang de ligne depuis la PREMIÈRE ligne transmise) couvre le
+ * rectangle de coins (xrp + zx·n, yrp + zy·m) et (xrp + zx·(n+1), yrp + zy·(m+1))
+ * (« either zx or zy may be negative ») ; « any fragments whose centers lie
+ * inside of this rectangle (or on its bottom or left boundaries) are
+ * produced ». § 4.3.3, p. 186 : CopyPixels écrit « just as if DrawPixels had
+ * been given width and height », zoom compris. Un zoom négatif
+ * ne retourne donc pas l'image sur place : il la pose de l'autre côté de la
+ * position raster (zy = −1 : de yr − h à yr, première ligne en haut). Le quad
+ * va de (xr, yr) à (xr + zx·w, yr + zy·h), la texture (NEAREST) l'épouse : la
+ * première ligne GL reste au bord yr, la première colonne au bord xr.
+ * [C] Le rendu d'Apple donne la même image, à l'octet, pour les zooms
+ * entiers des deux signes (gltest pixzoom, 05/12, docs/re/pixelzoom.md). Un
+ * zoom fractionnaire peut poser un centre de pixel EXACTEMENT sur un bord de
+ * groupe (position raster entière, zoom multiple de 0,5). La spécification
+ * range ce centre dans le groupe dont c'est le bord bas ou gauche ; ni Apple
+ * ni le quad ne le font : Apple prend le coin du pixel (zoom positif), le quad
+ * suit la règle de remplissage et l'arrondi NEAREST du GPU de l'hôte. Le quad
+ * diffère d'Apple sur 9 pixels sur 24 pour (1,5 ; 0,5) et 1 sur 3 pour
+ * (0,5 ; −0,5) (bench/zoom-0512/specmodel.py). Pas d'application connue
+ * concernée. [F] Ce que ferait la carte d'un vrai G4 n'est pas mesuré ;
+ * tranché par : gltest pixzoom sur une machine réelle.
+ * Le quad est émis dans le sens trigonométrique de la fenêtre quel que soit le
+ * signe des facteurs (un seul facteur négatif retournerait son sens).
+ *
+ * copied : la texture vient de COPY_TEX (glCopyPixels). Contrat du projet
+ * (qgpu_proto.h, COPY_TEX, « comme glCopyTexSubImage ») : la PREMIÈRE ligne GL
+ * de la source (le bas) est la ligne 0 de la texture, t = 0 ; un envoi de l'invité
+ * (DrawPixels, Bitmap) pose au contraire la DERNIÈRE ligne en tête, t = 1
+ * pour la première. Jusqu'au 05/12 la copie prenait l'orientation de l'envoi :
+ * glCopyPixels sortait retourné de haut en bas, avec ou sans zoom (gltest
+ * pixzoom, cas « copie »). */
 static int pix_quad(PCtx *p, const unsigned char *vtx, unsigned long w, unsigned long h,
-                    int punch)
+                    int punch, float zx, float zy, int copied)
 {
     TexInfo ti;
     PTex fake;
@@ -19720,9 +19790,9 @@ static int pix_quad(PCtx *p, const unsigned char *vtx, unsigned long w, unsigned
     memset(v, 0, sizeof(v));
     for (i = 0; i < 4; i++) {
         float s = (i == 1 || i == 2) ? 1.0f : 0.0f;
-        float t = (i == 0 || i == 1) ? 1.0f : 0.0f; /* bas d'écran = 1re ligne GL */
-        GLD_F32(v[i], V_X) = x + (s ? (float)w : 0.0f);
-        GLD_F32(v[i], V_Y) = y + ((i >= 2) ? (float)h : 0.0f);
+        float t = ((i == 0 || i == 1) != !!copied) ? 1.0f : 0.0f; /* bord yr = 1re ligne GL */
+        GLD_F32(v[i], V_X) = x + (s ? zx * (float)w : 0.0f);
+        GLD_F32(v[i], V_Y) = y + ((i >= 2) ? zy * (float)h : 0.0f);
         GLD_F32(v[i], V_Z) = z;
         GLD_F32(v[i], V_COLOR) = 1.0f;
         GLD_F32(v[i], V_COLOR + 4) = 1.0f;
@@ -19733,10 +19803,17 @@ static int pix_quad(PCtx *p, const unsigned char *vtx, unsigned long w, unsigned
         GLD_F32(v[i], V_TEX0 + 4) = t;
         GLD_F32(v[i], V_TEX0 + 12) = 1.0f;
     }
-    pv[0] = v[0]; pv[1] = v[1]; pv[2] = v[2];
-    prim(&b, 3, pv, v[0]);
-    pv[0] = v[0]; pv[1] = v[2]; pv[2] = v[3];
-    prim(&b, 3, pv, v[0]);
+    if ((zx < 0.0f) != (zy < 0.0f)) {   /* un seul facteur négatif : sens rétabli */
+        pv[0] = v[0]; pv[1] = v[2]; pv[2] = v[1];
+        prim(&b, 3, pv, v[0]);
+        pv[0] = v[0]; pv[1] = v[3]; pv[2] = v[2];
+        prim(&b, 3, pv, v[0]);
+    } else {
+        pv[0] = v[0]; pv[1] = v[1]; pv[2] = v[2];
+        prim(&b, 3, pv, v[0]);
+        pv[0] = v[0]; pv[1] = v[2]; pv[2] = v[3];
+        prim(&b, 3, pv, v[0]);
+    }
     close_run();
     p->color = HOST_NEWER;
     if (writes_depth(p))
@@ -19828,6 +19905,14 @@ static int try_draw_ds(PCtx *p, unsigned long *a)
         return 0;
     if (!pixstore_read(p, 0, &ps, "DrawPixels profondeur/stencil"))
         return 0;
+    /* glPixelZoom : DEPTH_UPLOAD / STENCIL_UPLOAD écrivent un rectangle entier,
+       sans mise à l'échelle ; un zoom autre que (1, 1) part chez Apple (jamais
+       vu dans un jeu ; il faudrait au protocole un envoi zoomé). */
+    {
+        float zx, zy;
+        if (!pix_zoom(p, &zx, &zy) || zx != 1.0f || zy != 1.0f)
+            return 0;
+    }
     if (fmt == 0x1902 && ps.swap)       /* flottants à retourner : rare, logiciel */
         return 0;
     if (!accel_ok(p) || !ensure_surface(p) || p->surf < 0)
@@ -19910,6 +19995,7 @@ static int try_draw_pixels(PCtx *p, unsigned long *a)
     const unsigned char *pixels = (const unsigned char *)a[6];
     unsigned long bpp, rowb, srcrow, row_px, skip_rows, skip_px, off, *c, y;
     unsigned char *dst;
+    float zx, zy;
     PixStore ps;
 
     if (try_draw_ds(p, a))
@@ -19924,6 +20010,13 @@ static int try_draw_pixels(PCtx *p, unsigned long *a)
         return 0;
     if (!pixstore_read(p, 0, &ps, "DrawPixels couleur"))
         return 0;
+    /* 05/12 : glPixelZoom était ignoré — le message d'iTunes Artwork,
+       glPixelZoom(1, −1) [C] (désassemblage du module, docs/re/pixelzoom.md),
+       sortait à l'envers. */
+    if (!pix_zoom(p, &zx, &zy))
+        return 0;
+    if (zx == 0.0f || zy == 0.0f)       /* rectangle vide ; [C] Apple ne dessine rien (pixzoom M) */
+        return 1;
     if (p->color == SW_NEWER || !accel_ok(p) || !ensure_surface(p))
         return 0;
     if (!pix_scratch(p, w, h))
@@ -19966,7 +20059,7 @@ static int try_draw_pixels(PCtx *p, unsigned long *a)
        un alpha à 1 après COPY_TEX. Seule une base RGBA est réutilisable. */
     G.pixtex_w = fmt == 0x1908 ? w : 0;
     G.pixtex_h = fmt == 0x1908 ? h : 0;
-    if (!pix_quad(p, vtx, w, h, 0))
+    if (!pix_quad(p, vtx, w, h, 0, zx, zy, 0))
         return 0;
     G.n_pixdraw++;
     return 1;
@@ -19980,6 +20073,7 @@ static int try_copy_pixels(PCtx *p, unsigned long *a)
     unsigned long w = a[4], h = a[5], kind = a[6];
     unsigned long hy, off, *c, dx, dy;
     unsigned char *g;
+    float zx, zy;
 
     if (!G.pixops || !G.v10)
         return 0;
@@ -19987,8 +20081,13 @@ static int try_copy_pixels(PCtx *p, unsigned long *a)
         return 1;
     if (!vtx)
         return 0;
+    /* glPixelZoom s'applique aussi à glCopyPixels ([B] OpenGL 1.4 § 4.3.3, p. 186) */
+    if (!pix_zoom(p, &zx, &zy))
+        return 0;
     if (kind == 0x1801 || kind == 0x1802) {     /* GL_DEPTH / GL_STENCIL */
         int sten = (kind == 0x1802);
+        if (zx != 1.0f || zy != 1.0f)   /* copie entière seulement : Apple */
+            return 0;
         if (!accel_ok(p) || !ensure_surface(p) || p->surf < 0)
             return 0;
         if (sx < 0 || sy < 0 ||
@@ -20026,6 +20125,8 @@ static int try_copy_pixels(PCtx *p, unsigned long *a)
     }
     if (kind != 0x1800)                 /* GL_COLOR */
         return 0;
+    if (zx == 0.0f || zy == 0.0f)       /* rectangle vide ; [C] Apple ne dessine rien (pixzoom M) */
+        return 1;
     if (p->color == SW_NEWER || !accel_ok(p) || !ensure_surface(p) || p->surf < 0)
         return 0;
     if (sx < 0 || sy < 0 ||
@@ -20062,7 +20163,7 @@ static int try_copy_pixels(PCtx *p, unsigned long *a)
     c[9] = w;
     c[10] = h;
     G.n_copytex++;
-    if (!pix_quad(p, vtx, w, h, 0))
+    if (!pix_quad(p, vtx, w, h, 0, zx, zy, 1))
         return 0;
     G.n_pixdraw++;
     return 1;
@@ -20158,7 +20259,7 @@ static int try_bitmap(PCtx *p, unsigned long *a)
     G.n_texuploads++;
     G.pixtex_w = w;
     G.pixtex_h = h;
-    if (!pix_quad(p, vtx2, w, h, 1))
+    if (!pix_quad(p, vtx2, w, h, 1, 1.0f, 1.0f, 0))   /* glBitmap : pas de zoom */
         return 0;
     G.n_pixdraw++;
     return 1;

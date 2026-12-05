@@ -41,7 +41,7 @@
  *                            et pas le rendu logiciel d'Apple) ;
  *   GLTEST_DIFF_MAX=<n>      seuil de « gltest diff » hors arêtes (défaut 2).
  *
- * 76 SCÈNES (par ordre alphabétique ; « diff » n'en est pas une, c'est le
+ * 78 SCÈNES (par ordre alphabétique ; « diff » n'en est pas une, c'est le
  * comparateur d'images). Neuf sont celles de la chaîne de verdict, une par
  * trou du bug hunt : alpharep (H1), texcross (H2), readpack (P1), drawpack
  * (P2), texdelmid (P10), vbocolor (P13), rawprim (S2), offset (H4), forkdraw
@@ -54,6 +54,10 @@
  * pixstore : glDrawPixels, glBitmap, glReadPixels (couleur, profondeur) sous
  * ALIGNMENT 1/2/4/8, ROW_LENGTH, SKIP_*, LSB_FIRST ; pixsonde : relevé de
  * l'état de glPixelStorei par diff de vidages (07/10, docs/re/pixelstore.md).
+ *
+ * pixzoom : glDrawPixels / glCopyPixels sous glPixelZoom (signes, entiers,
+ * fractions, zéro, GL_CULL_FACE) ; zoomsonde : relevé de l'état de
+ * glPixelZoom par diff de vidages (05/12, docs/re/pixelzoom.md).
  *
  * vpimm : glBegin/glEnd sous programme de sommets ARB — vertex.texcoord[0],
  * vertex.texcoord[1] (unité sans texture), vertex.color — et tableaux
@@ -70,11 +74,11 @@
  * alpharep arbfp arbvp bigstrip blendc caps clip comb combine3 combprobe cube cubeprobe depth
  * depthrt dlist drawpack entry fill fogz forkdraw fusion game gl15
  * gouraud lightprobe lit logicop matbegin matprobe matsonde mix mixte mtxprobe
- * occl offset pixsonde pixstore polymode prims probe2 ptprobe qprobe r4 rawprim readpack
+ * occl offset pixsonde pixstore pixzoom polymode prims probe2 ptprobe qprobe r4 rawprim readpack
  * sepspec spin state stencil stencilprobe stipple t3dprobe tclprobe
  * tcprobe tex tex13 tex14 tex3d texcache texcross texdelmid texfmt
  * texgen texlod texpack texpersp texprobe texup tgprobe tri v14probe v15
- * v8probe varray varrayvbo vbocolor vpimm wrapprobe xformprobe
+ * v8probe varray varrayvbo vbocolor vpimm wrapprobe xformprobe zoomsonde
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -9286,6 +9290,115 @@ int main(int argc, char **argv)
             glClear(GL_COLOR_BUFFER_BIT);
             glFinish();
         }
+    } else if (!strcmp(scene, "zoomsonde")) {
+        /* RELEVÉ de l'état de glPixelZoom (05/12, docs/re/pixelzoom.md),
+           même méthode que pixsonde : un zoom par étape, un glDrawPixels, un
+           glClear qui vide le bloc d'état (POMPPC_GLTRACE_STATE=1, sous
+           POMPPC_GL_DISABLE=1), puis `tools/re/diffstate.py diff`. Valeurs
+           reconnaissables : chaque flottant est distinct des autres. */
+        static const float zs[][2] = {
+            { 1.0f, 1.0f }, { 1.0f, -1.0f }, { 2.0f, 3.0f }, { -1.0f, 1.0f },
+            { 0.5f, 0.25f }, { -2.5f, 7.0f }, { 1.0f, 1.0f },
+        };
+        static unsigned char big[16 * 16 * 4];
+        int i2;
+        for (i2 = 0; i2 < (int)(sizeof(zs) / sizeof(zs[0])); i2++) {
+            glPixelZoom(zs[i2][0], zs[i2][1]);
+            printf("étape %d : glPixelZoom(%g, %g)\n", i2, zs[i2][0], zs[i2][1]);
+            glRasterPos2f((float)(W / 2), (float)(H / 2));
+            glDrawPixels(4, 4, GL_RGBA, GL_UNSIGNED_BYTE, big);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glFinish();
+        }
+        glPixelZoom(1.0f, 1.0f);
+    } else if (!strcmp(scene, "pixzoom")) {
+        /* glPixelZoom sous glDrawPixels / glCopyPixels (05/12, iTunes Artwork
+           à l'envers : docs/re/pixelzoom.md). Image 5×3 dont chaque pixel a
+           sa couleur ; zooms entiers, fractionnaires, négatifs, nuls, avec
+           GL_CULL_FACE ; glBitmap après un zoom (il ne se zoome pas). Repère
+           y vers le HAUT (fenêtre GL). Référence : le même programme sous le
+           rendu d'Apple (POMPPC_GL_DISABLE=1), comparé à l'octet sur l'hôte.
+           Taille prévue : 256×256. */
+        static const struct { float zx, zy; int x, y, cull, fmt; } cs[] = {
+            {  1.0f,  1.0f,  10,  10, 0, 0 },   /* A témoin */
+            {  1.0f, -1.0f,  30,  40, 0, 0 },   /* B iTunes Artwork */
+            {  2.0f,  3.0f,  50,  10, 0, 0 },   /* C */
+            { -1.0f,  1.0f,  90,  10, 0, 0 },   /* D */
+            { -2.0f, -1.0f, 120,  40, 0, 0 },   /* E */
+            {  1.5f,  0.5f,  10,  60, 0, 0 },   /* F fractionnaire */
+            {  3.0f, -2.0f,  60, 100, 0, 0 },   /* G */
+            {  1.0f, -1.0f, 150,  40, 1, 0 },   /* H CULL_FACE BACK */
+            {  1.0f,  1.0f, 150,  60, 2, 0 },   /* I CULL_FACE FRONT */
+            { -1.0f,  1.0f, 185,  60, 3, 0 },   /* J FrontFace CW, BACK */
+            {  0.5f, -0.5f, 200, 100, 0, 0 },   /* K */
+            {  1.0f, -1.0f, 130, 150, 0, 1 },   /* L GL_RGB, ALIGNMENT 1, ROW_LENGTH 7 */
+            {  0.0f,  1.0f, 100, 200, 0, 0 },   /* M zoom nul : rien */
+            {  2.0f, -3.0f,  20, 220, 0, 1 },   /* N GL_RGB zoomé */
+        };
+        unsigned char img[3 * 5 * 4], rgb[3 * 7 * 3];
+        static const GLubyte bm[4] = { 0xA0, 0x50, 0xF0, 0x81 };
+        int x2, y2, i2;
+        for (y2 = 0; y2 < 3; y2++)
+            for (x2 = 0; x2 < 5; x2++) {
+                unsigned char *q = img + (y2 * 5 + x2) * 4;
+                q[0] = (unsigned char)(40 + 50 * x2);
+                q[1] = (unsigned char)(40 + 80 * y2);
+                q[2] = 170; q[3] = 255;
+            }
+        memset(rgb, 0x33, sizeof(rgb));
+        for (y2 = 0; y2 < 3; y2++)
+            for (x2 = 0; x2 < 5; x2++) {
+                unsigned char *q = rgb + (y2 * 7 + x2) * 3;
+                q[0] = (unsigned char)(240 - 50 * x2);
+                q[1] = (unsigned char)(40 + 80 * y2);
+                q[2] = 60;
+            }
+        glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, W, 0, H, -1, 1);
+        glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+        glClearColor(0, 0, 0, 1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        for (i2 = 0; i2 < (int)(sizeof(cs) / sizeof(cs[0])); i2++) {
+            if (cs[i2].cull) {
+                glEnable(GL_CULL_FACE);
+                glCullFace(cs[i2].cull == 2 ? GL_FRONT : GL_BACK);
+                glFrontFace(cs[i2].cull == 3 ? GL_CW : GL_CCW);
+            }
+            glPixelZoom(cs[i2].zx, cs[i2].zy);
+            glRasterPos2i(cs[i2].x, cs[i2].y);
+            if (cs[i2].fmt) {
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 7);
+                glDrawPixels(5, 3, GL_RGB, GL_UNSIGNED_BYTE, rgb);
+                glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+                glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            } else
+                glDrawPixels(5, 3, GL_RGBA, GL_UNSIGNED_BYTE, img);
+            glDisable(GL_CULL_FACE);
+            glCullFace(GL_BACK);
+            glFrontFace(GL_CCW);
+        }
+        /* glCopyPixels du témoin A (10,10 5×3), zoomé */
+        glPixelZoom(1.0f, -1.0f);
+        glRasterPos2i(220, 40);
+        glCopyPixels(10, 10, 5, 3, GL_COLOR);
+        glPixelZoom(2.0f, 2.0f);
+        glRasterPos2i(220, 60);
+        glCopyPixels(10, 10, 5, 3, GL_COLOR);
+        glPixelZoom(-1.0f, 1.0f);
+        glRasterPos2i(240, 130);
+        glCopyPixels(10, 10, 5, 3, GL_COLOR);
+        glPixelZoom(1.0f, 1.0f);            /* sans zoom : l'orientation de la copie */
+        glRasterPos2i(220, 170);
+        glCopyPixels(10, 10, 5, 3, GL_COLOR);
+        /* glBitmap sous un zoom : ne se zoome pas */
+        glPixelZoom(3.0f, -2.0f);
+        glColor3f(1.0f, 1.0f, 0.0f);
+        glRasterPos2i(100, 170);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glBitmap(8, 4, 0, 0, 0, 0, bm);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glPixelZoom(1.0f, 1.0f);
+        glFinish();
     } else if (!strcmp(scene, "drawpack")) {
         /* P2 — glDrawPixels d'une image GL_RGB de largeur IMPAIRE avec
            GL_UNPACK_ALIGNMENT = 1 (39 octets par ligne) ; le plugin codait

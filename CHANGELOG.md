@@ -22,8 +22,18 @@ blancs : leur contexte OpenGL est à tampon unique, il ne fait jamais d'échange
 et sous Quartz Extreme le plugin ne présentait la surface qu'à l'échange ; WindowServer composait le fond blanc. Le vidage
 d'un contexte QE à tampon unique présente maintenant comme un échange (`pomppc_proc_pre`, `guest/gldriver/pomppc_accel.c`) ;
 un double tampon garde sa règle. Preuves dans `bench/saver-0512/` (avant/après, déclenchement réel à l'inactivité, témoin
-GLUT simple/double tampon), matrice verte (`bench/matrice/20261205-1505`, mb-pe au rejeu). Reste : le message d'iTunes
-Artwork sort à l'envers (`glPixelZoom` ignoré par `try_draw_pixels`, [F]) ; M4 à faire.
+GLUT simple/double tampon), matrice verte (`bench/matrice/20261205-1505`, mb-pe au rejeu). Reste : M4 à faire (le message
+d'iTunes Artwork à l'envers est corrigé par `20261205-pixelzoom`, ci-dessous).
+
+**`glPixelZoom` honoré, `glCopyPixels` remis à l'endroit (05/12, PC), plugin `20261205-pixelzoom`.** Le message
+d'iTunes Artwork sortait à l'envers : le module fait `glPixelZoom(1, −1)` (désassemblage, relu dans l'invité par
+`POMPPC_GL_NOTE`) et `try_draw_pixels` ignorait le zoom. Les facteurs sont relevés en GS+0x2e48/0x2e4c (scène
+`gltest zoomsonde`, `docs/re/pixelzoom.md`) ; le quad de pixels va de (xr, yr) à (xr + zx·w, yr + zy·h) (OpenGL 1.4
+§ 3.6.4). Au passage : `glCopyPixels` couleur sortait retourné de haut en bas même sans zoom (orientation de
+`COPY_TEX`). `gltest pixzoom` identique à l'octet au rendu d'Apple pour tous les zooms entiers des deux signes et
+les copies ; écarts sur les zooms fractionnaires (bords exacts, ni Apple ni le quad ne suivent la règle de la
+spécification) ; profondeur/stencil zoomés laissés à Apple. Matrice verte (`bench/matrice/20261205-1609`, mb-pe au
+rejeu). Preuves : `bench/zoom-0512/`. Les six `.slideSaver` et Flurry justes à l'œil.
 
 **Endurance sur 11.1.4 (05/12, PC)** : 78 démarrages, 16 cycles de jeu, 0 incident (`docs/endurance.md` §19).
 **Les « sans PTE » de cmr** instruits : `x-tlb-precise` hors de cause (`docs/chantiers/leviers-jit-x86.md`).
