@@ -13,9 +13,21 @@ de commit et dans `docs/`.
 hunks que l'amont a corrigés de son côté (`CF_NO_GOTO_PTR` lu dans les cflags, `26935e83be`), onze patches recalés.
 Sur le PC : 357 tests OK, matrice 8/8 verte sur la référence et sur le binaire rapide (profil PGO réentraîné), A/B
 entrelacé contre le rapide 11.1.2 sans écart prouvé (d3 −2,1 %, ut −1,5 %, zen −1,1 %, cmr −1,3 %, mb +3,3 % dans le
-bruit). Non prouvé : M4, CI, paquets, endurance.
+bruit). Non prouvé : M4, CI, paquets.
 
 **Plugin `20261105-ws-scissor` sur le PC (04/12)**, installé depuis le CD de la 0.4.2 ; matrice de contrôle verte.
+
+**Économiseur d'écran blanc corrigé (05/12, PC), plugin `20261205-saver`.** Flurry et iTunes Artwork sortaient 100 %
+blancs : leur contexte OpenGL est à tampon unique, il ne fait jamais d'échange (`Swap60`) mais des `glFlush`/`glFinish`,
+et sous Quartz Extreme le plugin ne présentait la surface qu'à l'échange ; WindowServer composait le fond blanc. Le vidage
+d'un contexte QE à tampon unique présente maintenant comme un échange (`pomppc_proc_pre`, `guest/gldriver/pomppc_accel.c`) ;
+un double tampon garde sa règle. Preuves dans `bench/saver-0512/` (avant/après, déclenchement réel à l'inactivité, témoin
+GLUT simple/double tampon), matrice verte (`bench/matrice/20261205-1505`, mb-pe au rejeu). Reste : le message d'iTunes
+Artwork sort à l'envers (`glPixelZoom` ignoré par `try_draw_pixels`, [F]) ; M4 à faire.
+
+**Endurance sur 11.1.4 (05/12, PC)** : 78 démarrages, 16 cycles de jeu, 0 incident (`docs/endurance.md` §19).
+**Les « sans PTE » de cmr** instruits : `x-tlb-precise` hors de cause (`docs/chantiers/leviers-jit-x86.md`).
+**Leviers x8 et `x-dbat-lite`** mesurés sur 11.1.4 (mb −8,8 %, zen −4,5 %) mais éteints : panique de l'invité sur cmr.
 
 ## 0.4.2 (publiée le 05/11/2026)
 

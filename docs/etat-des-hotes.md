@@ -65,7 +65,7 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 05/12/2026, 14 h 40 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
+## 2. PC x86-64 : état au 05/12/2026, 15 h 45 (QEMU 11.1.4, plugin `20261205-saver`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
 
 **Séance du 04/12, demande de l'utilisateur : « mets à jour QEMU et tout le reste, puis stabilisation, puis optimisation ».**
 Implémentation par sous-agents Opus, mesures et commits par la session principale.
@@ -102,9 +102,15 @@ Implémentation par sous-agents Opus, mesures et commits par la session principa
   `pc` du noyau dans les deux bras et un plantage du jeu avec `x-dbat-lite` : rien n'est départagé. Les « sans PTE » de cmr
   sont instruits (05/12, `pte-0512`) : xnu efface des PTE sans `tlbie` immédiat (`hw_rem_map`, blocs), le vérificateur juge
   trop tôt, **`x-tlb-precise` n'est pas en cause**. La panique avec les leviers reste inexpliquée.
-- **Économiseur d'écran blanc** (signalé par l'utilisateur le 05/12, 14 h 15) : Flurry sort 100 % blanc ; ni le plugin
-  ws-scissor seul ni QEMU 11.1.4 seul n'en sont la cause (blanc aussi avec l'ancien plugin, et sous 11.1.2). En cours
-  d'instruction (agent Opus, `bench/saver-0512/`). La VM quotidienne est sur le rapide 11.1.4 (9 h 46).
+- **Économiseur d'écran blanc : corrigé** (05/12, signalé par l'utilisateur ; plugin **`20261205-saver`**, `bench/saver-0512/`).
+  Cause : un contexte OpenGL à tampon unique (Flurry, iTunes Artwork) ne fait que des `glFlush`/`glFinish`, et sous Quartz
+  Extreme le plugin ne présentait qu'à l'échange `Swap60` ; WindowServer composait le fond blanc. Correctif dans
+  `pomppc_proc_pre`. Plugin compilé dans la VM de dev, installé sur la quotidienne (ancien dans `/var/tmp/avant-saver-0512/`
+  de l'invité) et dans `disks/prebuilt`. Matrice verte (`bench/matrice/20261205-1505`, mb-pe au rejeu, aléa connu).
+  **Restes** : le message d'iTunes Artwork sort à l'envers (`glPixelZoom` ignoré, [F], sonde à faire dans la VM de dev) ;
+  les autres `.slideSaver` non joués un par un ; plein écran CGL à tampon unique non essayé ; date de la régression non
+  cherchée (présumée : passage à Quartz Extreme, 29/10). Le bundle installé a été compilé avant un changement de
+  commentaire : à recompiler pour un paquet.
 - **Endurance sur 11.1.4 faite** (05/12, `docs/endurance.md` §19) : 78 démarrages et 16 cycles de jeu, 0 incident, borne
   haute 4,7 %. Binaire rapide seulement, Colin McRae non piloté. Base `disks/tiger-endurance-pc-0512.qcow2`.
 - **Pas fait** : AppImage de la Release 0.4.2 à essayer (§4, point 3) ; CI et paquets sur 11.1.4
@@ -856,6 +862,9 @@ références de la matrice **du M4** (le PC utilise `references-linux.csv` et ne
 
 ## 4. À faire en passant d'un hôte à l'autre
 
+- **Venu du PC le 05/12 (pour le M4)** : plugin `20261205-saver` (économiseur blanc sous Quartz Extreme, contexte à tampon
+  unique). Le M4 porte `20261105-ws-scissor` et a très probablement le même défaut : recompiler le plugin, l'installer,
+  vérifier Flurry, rejouer la matrice. Les leviers x8 et `x-dbat-lite` restent éteints (panique sur cmr).
 - **Venu du PC le 04/12 (pour le M4, prochaine séance), dans l'ordre :**
   1. `git pull`. **La base est QEMU 11.1.4** : `scripts/build_qemu_qfb.sh` refuse `~/src/qemu` tant qu'il est en 11.1.2.
      Suivre `docs/qemu-11.1.4.md` §5 (écarter l'ancien arbre en `~/src/qemu-1112`, reconstruire). **Jamais exécuté sur le M4** :

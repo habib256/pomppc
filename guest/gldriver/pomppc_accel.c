@@ -174,7 +174,7 @@
 #define QGPU_NATTR_GEN(k)       QGPU_NA_GEN(k)
 #define QGPU_NATTR_NORMALIZED   QGPU_NA_NORMALIZED
 #endif
-#define POMPPC_PLUGIN_REV "20261105-ws-scissor"
+#define POMPPC_PLUGIN_REV "20261205-saver"
 /* A4 : bloc d'état allumé par défaut depuis l'A/B d'intégration du 30/09
    (bench/matrice/ab-geo-a4tout) ; POMPPC_GL_STATEBLK=0 l'éteint */
 #define STATEBLK_DEFAULT 1
@@ -20170,6 +20170,7 @@ void *pomppc_proc_pre(int slot, unsigned long *a)
     PCtx *p;
     void *target;
     int kind = proc_kind(slot);
+    int present;                        /* 05/12 : cet appel montre l'image */
 
     pthread_mutex_lock(&G.mu);
     p = find_ctx((void *)a[0]);
@@ -20214,7 +20215,26 @@ void *pomppc_proc_pre(int slot, unsigned long *a)
     /* Une image = un échange (0x60). Les vidages 0x58/0x5c (glFlush, glFinish)
        n'en sont pas : Marble Blast en fait un par image, et les compter doublait
        le débit affiché (vu en vrai). */
-    if (slot == PROC_Swap60) {
+    /* 05/12 : économiseur d'écran blanc (Flurry, iTunes Artwork).
+       Un contexte à tampon UNIQUE n'échange jamais : l'image se montre au
+       glFlush / glFinish (0x58 / 0x5c). Sous Quartz Extreme, sa fenêtre est
+       liée en surface accélérée (pomppc_qe_attach) et sa texture d'export
+       n'était mise à jour qu'à l'échange 0x60 : le WindowServer composait le
+       fond de la surface, blanc, à chaque passe. Ici, le vidage d'un tel
+       contexte présente comme un échange — un double tampon garde sa règle
+       (Marble Blast fait un glFinish par image : il n'en présenterait pas
+       deux). Pas de surftex_swapped : le tampon unique ne change pas, son
+       contenu persiste (Flurry ne l'efface jamais, ses traînées en vivent).
+       [C] Relevé dans Tiger 10.4.11 sous POMPPC (ctx-attached, 05/12) :
+       drvctx+0xe1 = 1 avec kCGLPFADoubleBuffer (5) dans le pixel format,
+       0 sans (Flurry « 8 32 4 », hors écran « 53 … ») ; Flurry et iTunes
+       Artwork font des 0x5c et aucun 0x60, Beach (« 5 4 ») des 0x60.
+       [C] docs/re/capacites-glengine.md : GLEngine recopie drvctx+0xe0/0xe1
+       dans ses drapeaux de tampon (double, stéréo). */
+    present = slot == PROC_Swap60 ||
+              ((slot == PROC_Swap58 || slot == PROC_Swap5c) && p->qe_sid &&
+               !GLD_U8(p->ctx, 0xe1));
+    if (present) {
         sw_init();                      /* 22/10 : levier B */
         stats_frame(p->ctx);
     }
@@ -20232,7 +20252,7 @@ void *pomppc_proc_pre(int slot, unsigned long *a)
     }
     /* QE : fenêtre hors de l'écran (cible cachée d'IndirectX) — personne ne
        la compose ; son image reste sur l'hôte pour ses textures de surface */
-    if (slot == PROC_Swap60 && p->qe_sid && G.state > 0 && !p->broken &&
+    if (present && p->qe_sid && G.state > 0 && !p->broken &&
         p->color != SW_NEWER && qe_hidden(p)) {
         if (G.ncmd)
             flush();
@@ -20240,7 +20260,7 @@ void *pomppc_proc_pre(int slot, unsigned long *a)
         pthread_mutex_unlock(&G.mu);
         return direct_noop;
     }
-    if (slot == PROC_Swap60 && p->qe_sid && present_qe(p)) {
+    if (present && p->qe_sid && present_qe(p)) {
         unsigned long cid = p->qe_cid, wid = p->qe_wid, sid = p->qe_sid;
         unsigned long sw = p->sw, sh = p->sh;
         pthread_mutex_unlock(&G.mu);
