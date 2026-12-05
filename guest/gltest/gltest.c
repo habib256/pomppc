@@ -3925,6 +3925,16 @@ int main(int argc, char **argv)
         printf("  GL_EXT_texture_rectangle %s\n",
                ext && (strstr(ext, "GL_EXT_texture_rectangle") || strstr(ext, "GL_ARB_texture_rectangle"))
                ? "annoncée" : "NON annoncée (cible tenue par GLEngine)");
+        if (ext && (strstr(ext, "GL_EXT_texture_rectangle") || strstr(ext, "GL_ARB_texture_rectangle"))) {
+            GLint ri = 0;
+            GLfloat rf = 0;
+            GLdouble rd = 0;
+            glGetIntegerv(0x84f8, &ri);
+            glGetFloatv(0x84f8, &rf);
+            glGetDoublev(0x84f8, &rd);
+            printf("  taille rectangle int=%ld float=%g double=%g\n", (long)ri, rf, rd);
+            check_cond("limite rectangle positive et coherente", ri > 0 && rf == ri && rd == ri);
+        }
         if (fp && (!gen || !bind || !str || !loc)) {
             printf("FAIL entrées ARB absentes\n");
             failures++;

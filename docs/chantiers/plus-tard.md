@@ -56,7 +56,7 @@ Pistes différées, rangées par thème.
 ### Divers
 
 - [ ] **[Système] Quartz Extreme** : allumé sur les deux hôtes (`docs/quartz-extreme.md`).
-  Restes : `install.sh QE=1` et personnalités, Core Image (avis borné : chantier plugin).
+  Restes : `install.sh QE=1` et personnalités, Core Image engagé : [fiche](coreimage.md) (avis borné : chantier plugin).
 - [ ] **[Frontend] Ergonomie, hors lots** : empêcher la veille pendant l'installation (point 1 de
   l'étude), barre de menus native.
 - [ ] **[Frontend] Frontend F1, restes non joués** : la vraie touche Ctrl+Cmd+F, écran Retina,

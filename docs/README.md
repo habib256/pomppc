@@ -22,4 +22,5 @@ Chemins relatifs à la racine du dépôt. Les chantiers ouverts : `docs/chantier
 | Traducteur de second niveau (arrêté sur chiffres le 22/10) ; plugin vers l'hôte (arrêté le 23/10) | `docs/plan-traducteur-rapide.md`, `docs/plan-plugin-hote.md` |
 | Bug hunts (22/09, 29/09 passes 1-4) | `docs/bug-hunt-2026-09-*.md` |
 | Feuille de route de fond (OpenGL 1.5, QE, Core Image) | `docs/roadmap-opengl15.md` |
+| Core Image : banc Tiger, sélection du renderer, premier correctif ; son iTunes | `docs/chantiers/coreimage.md` |
 | Références externes (kext Tiger, IOGraphics, virtio-gpu) ; étude d'origine du GPU | `docs/references-ingenierie.md`, `docs/gpu-tiger-4060ti.md` |

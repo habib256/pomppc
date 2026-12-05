@@ -52,7 +52,7 @@ cible RECT (0x501) ; avec, le rendu logiciel d'Apple rend les textures de surfac
 ## 2. Ce que fait l'hôte (v20, `docs/protocole-v20-surface-texture.md`)
 
 1. **Textures rectangle** : bit 25 annoncé (`GL_EXT/ARB_texture_rectangle`),
-   `GL_MAX_RECTANGLE_TEXTURE_SIZE` (`cfg+0xc0`) = `QGPU_MAX_TEX_DIM` ; `TEX_CREATE3`/`TEX_IMAGE3`
+   borne interne rectangle (`u16 cfg+0xc0`) = `QGPU_MAX_TEX_DIM` ; la requête publique `GL_MAX_RECTANGLE_TEXTURE_SIZE` lit `u32 cfg+0xe8`, resté à 0 jusqu’au correctif Core Image du 05/12/2026 ; `TEX_CREATE3`/`TEX_IMAGE3`
    RECT, niveau 0 seul, paramètres assainis (filtres mip → LINEAR/NEAREST, REPEAT → CLAMP_TO_EDGE),
    `COPY_TEX` vers RECT (la cible vient de la texture quand GLEngine passe 0).
 2. **Textures de surface** : `QGPU_OP_SURF_TEX [tex, cible, niveau, surf]` recopie **dans l'hôte**

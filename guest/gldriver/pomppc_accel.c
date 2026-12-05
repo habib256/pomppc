@@ -174,7 +174,7 @@
 #define QGPU_NATTR_GEN(k)       QGPU_NA_GEN(k)
 #define QGPU_NATTR_NORMALIZED   QGPU_NA_NORMALIZED
 #endif
-#define POMPPC_PLUGIN_REV "20261205-pixelzoom"
+#define POMPPC_PLUGIN_REV "20261205-ci-rectlimit"
 /* A4 : bloc d'état allumé par défaut depuis l'A/B d'intégration du 30/09
    (bench/matrice/ab-geo-a4tout) ; POMPPC_GL_STATEBLK=0 l'éteint */
 #define STATEBLK_DEFAULT 1
@@ -21418,8 +21418,8 @@ static void caps_extensions(unsigned char *cfg)
     if (G.combine3)
         GLD_U32(cfg, 0x12c) |= 1UL << (70 - 64); /* GL_ATI_texture_env_combine3 */
     /* 27/09 (Colin McRae) : GL_EXT_texture_rectangle + GL_ARB_texture_rectangle
-       (bit 25) et GL_MAX_RECTANGLE_TEXTURE_SIZE (cfg+0xc0, entre la 3D et le
-       cube ; 0 chez Apple). Sans le bit, GLEngine refuse la cible
+       (bit 25) et la borne interne cfg+0xc0, entre la 3D et le
+       cube ; 0 chez Apple. Sans le bit, GLEngine refuse la cible
        (GL_INVALID_OPERATION à glTexImage2D / glCopyTexImage2D) — IndirectX
        s'en sert pourtant pour ses réductions d'écran, et le rendu d'Apple ne
        sait pas l'échantillonner sous programme. L'hôte la tient depuis la
@@ -21431,6 +21431,13 @@ static void caps_extensions(unsigned char *cfg)
            À 2048, une fenêtre GL plus large sortait blanche dès que le
            compositeur la dessinait lui-même (docs/quartz-extreme.md, 02/11). */
         GLD_U16(cfg, 0xc0) = pomppc_ws_process() ? QGPU_MAX_SURF_DIM : QGPU_MAX_TEX_DIM;
+        /* [C] GLEngine de Tiger 10.4.11, table de configuration relevée dans
+           docs/re/capacites-glengine.md §4 : la requête publique 0x84f8 lit
+           le u32 +0xe8, pas le u16 +0xc0. [A] citest / gltest rect, PC
+           05/12/2026 : glGetIntegerv/Floatv/Doublev rendaient tous zéro malgré
+           l'extension ; Core Image en déduisait une taille de tuile nulle.
+           Garder la même borne pour la validation et la requête publique. */
+        GLD_U32(cfg, 0xe8) = GLD_U16(cfg, 0xc0);
     }
     /* 26/09 : GL_APPLE_vertex_array_range (bit 47) et sa limite (cfg+0x8c,
        0xFFFFF comme les pilotes matériels, 0 chez Apple). IndirectX (Colin
@@ -21454,24 +21461,25 @@ static void caps_extensions(unsigned char *cfg)
        docs/re/programmes-arb.md §3) ne gouvernent que glGetProgramivARB :
        un bloc de 16 octets par cible (sommets +0xec, fragments +0xfc :
        instructions, attributs, paramètres, temporaires), puis les compteurs
-       ALU / TEX / indirections des fragments et les registres d'adresse. Nulles
-       chez Apple, ce qui fait répondre 0 à toute question sur les limites. */
+       ALU / TEX / indirections des fragments et les registres d'adresse.
+       Les plafonds ARB lus dans ce bloc sont nuls dans la configuration Apple
+       observée. */
     if (G.prog) {
         int t;
         for (t = 0; t < 2; t++) {
             unsigned char *b = cfg + 0xec + 16 * t;
-            GLD_U16(b, 0) = 1024;       /* GL_MAX_PROGRAM_INSTRUCTIONS_ARB */
-            GLD_U16(b, 2) = 16;         /* GL_MAX_PROGRAM_ATTRIBS_ARB */
-            GLD_U16(b, 4) = QGPU_MAX_PROG_PARAMS;   /* GL_MAX_PROGRAM_PARAMETERS_ARB */
-            GLD_U16(b, 6) = 32;         /* GL_MAX_PROGRAM_TEMPORARIES_ARB */
+            GLD_U16(b, 0) = 1024;       /* GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB */
+            GLD_U16(b, 2) = 16;         /* GL_MAX_PROGRAM_NATIVE_ATTRIBS_ARB */
+            GLD_U16(b, 4) = QGPU_MAX_PROG_PARAMS;   /* GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB */
+            GLD_U16(b, 6) = 32;         /* GL_MAX_PROGRAM_NATIVE_TEMPORARIES_ARB */
         }
         GLD_U16(cfg, 0x10c) = 1024;     /* fragments : ALU, TEX, indirections */
         GLD_U16(cfg, 0x10e) = 256;
         GLD_U16(cfg, 0x110) = 64;
-        GLD_U16(cfg, 0x112) = 1024;     /* idem, « natifs » */
+        GLD_U16(cfg, 0x112) = 1024;     /* limites NV : 0x88f6..0x88f8 */
         GLD_U16(cfg, 0x114) = 256;
         GLD_U16(cfg, 0x116) = 64;
-        GLD_U16(cfg, 0x118) = 1;        /* sommets : registres d'adresse */
+        GLD_U16(cfg, 0x118) = 1;        /* GL_MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB */
         w0 |= 1UL << 15;                /* GL_ARB_fragment_program */
     }
     /* v21 : GLSL. GL_ARB_shader_objects, GL_ARB_vertex_shader et

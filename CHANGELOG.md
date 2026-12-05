@@ -9,6 +9,13 @@ de commit et dans `docs/`.
 
 ## Depuis la 0.4.2 (non publié)
 
+**Limite rectangle OpenGL corrigée (05/12, PC), plugin `20261205-ci-rectlimit`.** La requête publique
+`GL_MAX_RECTANGLE_TEXTURE_SIZE` lisait zéro : le champ u32 de GLEngine est désormais renseigné comme
+la borne interne. `rect` et `rectfp` passent ; nouveau banc Core Image CPU/CGL et comparateur strict.
+Les quatre filtres produisent les mêmes pixels, mais restent calculés sur CPU : le chantier GPU
+continue (sélection du renderer, budget hors écran, statistiques natives ARB). Voir `docs/chantiers/coreimage.md`.
+
+
 **QEMU 11.1.4 (04/12, PC).** La série passe de v11.1.2 à v11.1.4 (`docs/qemu-11.1.4.md`) : `tcg/0048` perd les deux
 hunks que l'amont a corrigés de son côté (`CF_NO_GOTO_PTR` lu dans les cflags, `26935e83be`), onze patches recalés.
 Sur le PC : 357 tests OK, matrice 8/8 verte sur la référence et sur le binaire rapide (profil PGO réentraîné), A/B

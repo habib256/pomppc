@@ -67,30 +67,46 @@ GLSL courant n'est plus refusé quand l'hôte tient GLSL (v21, `G.glsl`, `docs/r
 
 ## 3. Les limites de programmes du bloc de configuration (`cfg+0xec..+0x11b`)
 
-Seul lecteur : `_glGetProgramivARB_Exec 0x2110c` (`r2 = cfg + 16·t`, `t` = 0
-sommets / 1 fragments : **un bloc de 16 octets par cible**, sommets à `+0xec`,
-fragments à `+0xfc`). Champs (u16) et requête qui les rend :
+[C] GLEngine Tiger, `_glGetProgramivARB_Exec` à `0x2110c`. Les
+plafonds natifs sont lus dans deux blocs de 16 octets, sommets à `cfg+0xec`
+et fragments à `cfg+0xfc`. Pour `GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB` (`0x88b6`),
+GLEngine demande au pilote les compteurs natifs du programme courant via
+`gldGetPipelineProgramInfo`, puis les compare à ces plafonds.
 
-| Offset dans le bloc | Requête | Vérifié contre la réponse du pilote (`gldGetPipelineProgramInfo`, pname) |
+| Offset dans le bloc | Plafond lu par `glGetProgramivARB` | Compteur demandé au pilote pour la comparaison |
 |---|---|---|
-| `+0` | `GL_MAX_PROGRAM_INSTRUCTIONS_ARB` | `0x88a2` (`0x214f4`) |
-| `+2` | `GL_MAX_PROGRAM_ATTRIBS_ARB` | `0x88ae` (`0x215c0`) |
-| `+4` | `GL_MAX_PROGRAM_PARAMETERS_ARB` | `0x88aa` (`0x21538`) |
-| `+6` | `GL_MAX_PROGRAM_TEMPORARIES_ARB` | `0x88a6` (`0x2157c`) |
-| `+8` (u32), `+0xc` (u16) | requêtes `0x88f4` / `0x88f5` (NV, profondeur d'appel / de branchement) | `0x21890`, `0x218a4` |
+| `+0` | `GL_MAX_PROGRAM_NATIVE_INSTRUCTIONS_ARB` (`0x88a3`, lecture `0x21828`) | `GL_PROGRAM_NATIVE_INSTRUCTIONS_ARB` (`0x88a2`, comparaison à `0x214f8`) |
+| `+2` | `GL_MAX_PROGRAM_NATIVE_ATTRIBS_ARB` (`0x88af`, lecture `0x21864`) | `GL_PROGRAM_NATIVE_ATTRIBS_ARB` (`0x88ae`, comparaison à `0x215c4`) |
+| `+4` | `GL_MAX_PROGRAM_NATIVE_PARAMETERS_ARB` (`0x88ab`, lecture `0x2183c`) | `GL_PROGRAM_NATIVE_PARAMETERS_ARB` (`0x88aa`, comparaison à `0x2153c`) |
+| `+6` | `GL_MAX_PROGRAM_NATIVE_TEMPORARIES_ARB` (`0x88a7`, lecture `0x21850`) | `GL_PROGRAM_NATIVE_TEMPORARIES_ARB` (`0x88a6`, comparaison à `0x21580`) |
+| `+8` (u16), `+0xc` (u32) | `0x88f5` (NV, profondeur d'appel) à `0x218a4` et `0x88f4` (NV, instructions exécutées) à `0x21890` | — |
 
-Puis, hors bloc : `cfg+0x10c` / `+0x10e` / `+0x110` (fragments : instructions
-ALU, TEX, indirections, comparées à `0x8808..` en `0x21658..0x216d8`),
-`cfg+0x112` / `+0x114` / `+0x116` (requêtes `0x88f6..0x88f8`), `cfg+0x118`
-(sommets : `GL_MAX_PROGRAM_ADDRESS_REGISTERS_ARB`, `0x88b2`, `0x21608`).
-`GL_MAX_PROGRAM_ENV_PARAMETERS_ARB` / `_LOCAL_` (`0x88b5`, `0x88b6`) ne
-viennent pas du bloc : constantes 256 (sommets) / 128 (fragments), `0x2148c`.
+Pour les fragments, les demandes `GL_MAX_PROGRAM_*_ARB` sans `NATIVE` pour
+ces quatre ressources lisent le même bloc. Pour les sommets, elles rendent
+les constantes 32768 instructions, 32 attributs, 256 paramètres et 256
+temporaires (`0x21760..0x217c0`).
 
-Chez le rendu d'Apple ces champs sont **nuls** (`capacites-glengine.md` §4) :
-`glGetProgramivARB(GL_MAX_…)` répond 0 et `GL_PROGRAM_UNDER_NATIVE_LIMITS_ARB`
-0. Ils n'entrent dans aucune décision de GLEngine ; le plugin les remplit
-(`caps_extensions`) pour qu'une application qui les interroge ne s'en détourne
-pas. `GL_ARB_fragment_program` est le bit 15 de `cfg+0x124`
+Les plafonds fragments ALU, TEX et indirections se lisent à `cfg+0x10c`,
+`+0x10e` et `+0x110`, pour les demandes ARB ordinaires (`0x880b..0x880d`) et
+natives (`0x880e..0x8810`). Le contrôle de dépassement compare ces plafonds
+aux compteurs du pilote (`0x8808..0x880a`, comparaisons à
+`0x2165c`, `0x2169c`, `0x216dc`). Les champs `cfg+0x112`, `+0x114` et
+`+0x116` répondent aux demandes NV `0x88f6..0x88f8`.
+
+Pour les sommets, le plafond `GL_MAX_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB`
+(`0x88b3`) se lit à `cfg+0x118` (`0x2187c`). Le contrôle de dépassement
+le compare à `GL_PROGRAM_NATIVE_ADDRESS_REGISTERS_ARB` (`0x88b2`,
+comparaison à `0x2160c`). `GL_MAX_PROGRAM_ADDRESS_REGISTERS_ARB` (`0x88b1`)
+rend 2 pour les sommets et 0 pour les fragments. Les demandes
+`GL_MAX_PROGRAM_LOCAL_PARAMETERS_ARB` (`0x88b4`) et
+`GL_MAX_PROGRAM_ENV_PARAMETERS_ARB` (`0x88b5`) rendent 256 pour les sommets
+et 128 pour les fragments (`0x2148c`).
+
+Les plafonds lus dans le bloc Apple sont nuls dans la configuration observée
+(`capacites-glengine.md` §4). Le plugin renseigne les plafonds ARB dans
+`caps_extensions` quand l'hôte tient les programmes ARB. Pour une requête de
+compteur, `pp_getinfo` remplace la poignée POMPPC par celle du pilote Apple
+et lui transmet le `pname` d'origine. `GL_ARB_fragment_program` est le bit 15 de `cfg+0x124`
 (`version-extensions.md` §4) ; le rendu d'Apple ne l'annonce pas et **ignore
 en silence** `glEnable(GL_FRAGMENT_PROGRAM_ARB)` (scène `gltest arbfp` avec
 `POMPPC_GL_DISABLE=1` : couleur du pipeline fixe, aucune erreur GL). Colin

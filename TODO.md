@@ -3,7 +3,7 @@
 > **Deux hôtes (PC x86-64 et Mac M4) en alternance** : l'état de chacun et ce qui y reste à faire
 > sont dans [docs/etat-des-hotes.md](docs/etat-des-hotes.md), à lire en premier.
 
-État au 05/12/2026 (PC : **QEMU 11.1.4**, plugin `20261205-pixelzoom` (économiseurs justes : fond blanc, puis `glPixelZoom` d'iTunes Artwork), aucune MCE depuis le 04/11, levier x8 + `x-dbat-lite` éteint (mb −8,8 %, zen −4,5 %, mais panique de l'invité sur cmr sous vérificateurs, `docs/chantiers/leviers-jit-x86.md`) ; M4 : encore en 11.1.2, 0.4.2 publiée le 05/11 ; `docs/etat-des-hotes.md`). Objectif : Mac OS X Tiger sous QEMU, bureau et jeux OpenGL
+État au 05/12/2026 (PC : **QEMU 11.1.4**, plugin `20261205-ci-rectlimit` (économiseurs justes, limite rectangle publique corrigée ; son iTunes cadencé), aucune MCE depuis le 04/11, levier x8 + `x-dbat-lite` éteint (mb −8,8 %, zen −4,5 %, mais panique de l'invité sur cmr sous vérificateurs, `docs/chantiers/leviers-jit-x86.md`) ; M4 : encore en 11.1.2, 0.4.2 publiée le 05/11 ; `docs/etat-des-hotes.md`). Objectif : Mac OS X Tiger sous QEMU, bureau et jeux OpenGL
 sur le GPU de l'hôte, avec une matrice de jeux verte comme preuve.
 
 **Où on en est.** La fiabilité a été tenue (endurance PC 683 démarrages sans incident le 28/10,
@@ -41,13 +41,13 @@ de travail sont dans `docs/etat-des-hotes.md` §1, la référence validée au §
 ## Actifs
 
 **Sur les deux hôtes**
+- [ ] **[Core Image / iTunes] Implémentation engagée sur le PC** : banc CPU/CGL, limite rectangle publique corrigée ; sélection du renderer, statistiques natives des programmes et cibles intermédiaires à terminer. Son iTunes : cadence DMA indépendante du backend, prototype propre à la mesure et à l’écoute, binaire intégré sans coupure sur 81,5 s ; validation M4 restante. **Fermeture :** filtres réellement sur qgpu, pixels justes, matrice et parité M4 ; son continu prouvé et écouté. [Fiche](docs/chantiers/coreimage.md)
 - [ ] **[Plugin] L'alléger, suite de PACKBITS, avis borné compris**. **Fermeture :** plugin sous 20 % du vCPU
   sur cmr et d3, aucun jeu en perte, matrice verte. [Fiche](docs/chantiers/alleger-plugin.md)
 
 **Sur le PC.**
 - [ ] **[Matériel] Machine checks du 04/11 et plantages de l'instrumenté** : cause inconnue ; aucune MCE du 04/11 au 04/12 (`ras-mc-ctl`), instrumenté 11.1.4 sans faute le 04/12. **Fermeture :** une MCE décodée ou la faute expliquée. [Fiche](docs/chantiers/fiabilite.md)
-- [ ] **[TCG] Leviers génériques du JIT x86** : `tcg/0063`, recherche de blocs, base de temps ; PGO neutre le 04/11, course de cmr bloquée par le plantage de l'instrumenté.
-  **Fermeture :** par levier, preuve et A/B des cinq jeux, allumé ou archivé. [Fiche](docs/chantiers/leviers-jit-x86.md)
+
 
 **Sur le M4**
 - [ ] **[Jeux] Performances selon la résolution** : ImGuiDock mis hors de cause pour cmr en 1920×1080 le 05/11 (écarts −7 à +3 %) ; autres jeux et modes à balayer.
@@ -57,6 +57,10 @@ de travail sont dans `docs/etat-des-hotes.md` §1, la référence validée au §
 - [ ] **[QEMU] Passer à 11.1.4** : reconstruire, recette, A/B de vitesse, endurance. **Fermeture :** matrice verte et A/B sans perte sur arm64. [Page](docs/qemu-11.1.4.md)
 
 ## Ensuite
+
+**Priorité donnée à Core Image et iTunes le 05/12 ; reprise après ce lot :**
+- [ ] **[TCG] Leviers génériques du JIT x86** : `tcg/0063`, recherche de blocs, base de temps ; PGO neutre le 04/11, course de cmr bloquée par le plantage de l'instrumenté.
+  **Fermeture :** par levier, preuve et A/B des cinq jeux, allumé ou archivé. [Fiche](docs/chantiers/leviers-jit-x86.md)
 
 Dans l'ordre, l'hôte entre crochets. Un chantier d'un hôte n'y monte que si une place d'actif s'y libère.
 
