@@ -154,3 +154,38 @@ avant de trancher » sont faits ; il reste le départage ci-dessus, puis seuleme
 Sous-produit : les « sans PTE » de cmr ne sont pas systématiques dans le témoin (2 831 le 04/12, 0 le 05/12 en
 trois fois plus d'accès). Ils restent [F].
 
+### Départage du 05/12 (6 h 47 - 9 h 46) : `x-dbat-lite` seul contre x8 seul, cmr sous vérificateurs
+
+`bench/tcg/ab/lev-0512-depart` : trois sessions par bras, entrelacées, `TLBPVERIFY=16 RETVERIFY=1`, délai de
+scène 1 500 s, binaire `~/src/qemu-lev/build`. [A] (mesures sur l'hôte.)
+
+| Session | Fin | `x-ret-verify` | `x-tlb-precise-verify` |
+|---|---|---|---|
+| lite-1 | course atteinte à 1 263 s (552 ms/image sous vérificateurs) | **6 « sans traduction »**, `pc` du noyau `0x305fc`, `0x40424`, `0x604e0`, `0x61000`, `0x6b1f0`, `0xa0ea0` | 2 097 « sans PTE » |
+| lite-2 | **le jeu plante** à 5 min (`exit 138`, erreur de bus, `dar 0x40c`, hors du plugin) | 0 | 10 « sans PTE » |
+| lite-3 | course non atteinte en 1 513 s | **1 « sans traduction »**, `pc 0xb4174` | 4 134 « sans PTE » |
+| x8-1 | course non atteinte en 1 502 s | 0 | 0 |
+| x8-2 | course non atteinte en 1 504 s | 0 | 0 |
+| x8-3 | course non atteinte en 1 507 s | **1 « sans traduction »**, `pc 0x144be8` | 2 358 « sans PTE » |
+
+Aucune panique du noyau en six sessions, aucune divergence d'une autre classe (0 « autre page », 0 bloc
+différent). Dans lite-1, les « sans traduction » suivent immédiatement une rafale de « sans PTE » sur des pages
+du noyau (`0x32000`-`0x3a000`).
+
+**Lecture.**
+- Le départage **ne sépare pas les leviers** : les anomalies sont dans les deux bras (3 sessions sur 3 pour
+  `x-dbat-lite`, 1 sur 3 pour x8), et les « sans PTE » existent aussi sans levier (témoin du 04/12). La panique
+  ne s'est pas reproduite avec un levier seul : elle n'a été vue qu'avec `x-dbat-lite` (01/11) et avec les deux
+  (05/12).
+- Les « sans traduction » à `pc` du noyau, en jeu, sont des **anomalies à instruire** selon la règle de
+  `tcg-g4.md` §35 (seuls OpenBIOS et BootX au démarrage sont excusés). Le phénomène commun : des pages
+  d'identité du noyau gardées par le TLB (et des blocs par le cache de sauts) alors qu'elles n'ont plus de
+  PTE. [F] Deux lectures possibles, non départagées : xnu évince la PTE de la table de hachage sans `tlbie`
+  (le TLB d'un vrai 7400 la garderait aussi, tout est correct), ou une invalidation manque à `x-tlb-precise`
+  (défaut du réglage par défaut, pas des leviers). Tranché par : la trace ordonnée des écritures de PTE et des
+  `tlbie` sur les deux vCPU autour d'une rafale (`essais/0031-retv-diag.patch`, `POMPPC_RV_WATCH`).
+
+**Décision (05/12, 9 h 50).** `tcg/0060` (x8) et `tcg/0063` (`x-dbat-lite`) restent **éteints et non nommés**.
+Aucun n'est innocenté, aucun n'est condamné ; le prochain pas n'est plus un A/B mais l'instruction des « sans
+PTE » de cmr, qui concerne d'abord `x-tlb-precise`, allumé par défaut.
+
