@@ -65,7 +65,7 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 05/12/2026, 9 h 50 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
+## 2. PC x86-64 : état au 05/12/2026, 11 h 25 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
 
 **Séance du 04/12, demande de l'utilisateur : « mets à jour QEMU et tout le reste, puis stabilisation, puis optimisation ».**
 Implémentation par sous-agents Opus, mesures et commits par la session principale.
@@ -101,7 +101,9 @@ Implémentation par sous-agents Opus, mesures et commits par la session principa
   du 05/12 matin (`lev-0512-depart`, un levier seul par bras, 3 sessions) : pas de panique, mais des « sans traduction » à
   `pc` du noyau dans les deux bras et un plantage du jeu avec `x-dbat-lite` : rien n'est départagé. À faire : instruire
   les « sans PTE » de cmr (ils existent sans levier, donc `x-tlb-precise`). La VM quotidienne est sur le rapide 11.1.4 (9 h 46).
-- **Pas fait** : endurance sur 11.1.4 ; AppImage de la Release 0.4.2 à essayer (§4, point 3) ; CI et paquets sur 11.1.4
+- **Endurance sur 11.1.4 faite** (05/12, `docs/endurance.md` §19) : 78 démarrages et 16 cycles de jeu, 0 incident, borne
+  haute 4,7 %. Binaire rapide seulement, Colin McRae non piloté. Base `disks/tiger-endurance-pc-0512.qcow2`.
+- **Pas fait** : AppImage de la Release 0.4.2 à essayer (§4, point 3) ; CI et paquets sur 11.1.4
   (rien n'est poussé vers un tag) ; défaut [F] de `t2_verify` (`docs/qemu-11.1.4.md` §3).
 
 ### État précédent, 04/11/2026, 15 h 05 (VM quotidienne allumée, binaire rapide au profil du 31/10, frontal ImGuiDock)

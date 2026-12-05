@@ -976,3 +976,31 @@ Les 16 cycles de jeu donnent une borne haute de 19,4 % à eux seuls, 49 % par je
 ne pilote pas Colin McRae, resté dans ses menus (§15). Le QEMU du paquet a joué les cinq jeux dans l'A/B du 04/11
 (`bench/tcg/ab/generique-imgui-0411-*`), sans campagne d'endurance.
 
+## 19. PC Linux, 05/12 : QEMU 11.1.4 et plugin `20261105-ws-scissor` (base pc-0512)
+
+Tranche de contrôle après le passage à QEMU 11.1.4 (`docs/qemu-11.1.4.md`). Base
+`disks/tiger-endurance-pc-0512.qcow2`, copiée du disque quotidien arrêté, en lecture seule, `qemu-img check` propre
+avant et après. `QEMU_FAST=1` : binaire rapide 11.1.4 réentraîné le 04/12 (sha256 `f5c3a86275f65fd9`), défauts du
+lanceur, SMP 2, deux instances, 10.4.11. Pilotage : `bench/endurance/pc-0512.sh` (non versionné, copie de `pc-0411.sh`).
+Le 05/12, de 9 h 51 à 11 h 18. [A] (mesure sur l'hôte.)
+
+| Campagne | Démarrages | Incidents | Borne haute (Wilson 95 %) | SSH médian (min–max) |
+|---|---:|---:|---:|---|
+| `pc-0512-froid` | 30 froids | 0 | 11,4 % | 15 s (15–45) |
+| `pc-0512-reboots` | 30 (2 froids, 28 reboots) | 0 | 11,4 % | 20 s (15–35) |
+| `pc-0512-jeux` (`mb,zen,ut,d3`, en fenêtre) | 18 (2 froids, 16 reboots) | 0 | 17,6 % | 20 s (15–51) |
+| **Total** | **78** | **0** | **4,7 %** | |
+
+| Jeu | Cycles sains | Images par cycle (médiane) |
+|---|---:|---:|
+| DOOM 3 | 4/4 | 8 632 |
+| Marble Blast | 4/4 | 16 493 |
+| UT2004 | 4/4 | 4 203 |
+| Zenerchi | 4/4 | 21 881 |
+
+Même résultat qu'au §18 sur 11.1.2 : 0 incident sur 78 démarrages et 16 cycles de jeu. Les images par cycle sont
+de 4 à 8 % sous celles du §18 ; ce n'est pas une mesure de vitesse (deux instances en parallèle, charge de l'hôte
+jusqu'à 4,1), l'A/B au repos du 04/12 ne montre aucun écart prouvé.
+
+**Ce que cette tranche ne couvre pas**, comme au §18 : le QEMU générique du paquet, et Colin McRae.
+
