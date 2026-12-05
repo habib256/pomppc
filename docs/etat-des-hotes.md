@@ -65,7 +65,7 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 05/12/2026, 11 h 25 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
+## 2. PC x86-64 : état au 05/12/2026, 11 h 45 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
 
 **Séance du 04/12, demande de l'utilisateur : « mets à jour QEMU et tout le reste, puis stabilisation, puis optimisation ».**
 Implémentation par sous-agents Opus, mesures et commits par la session principale.
@@ -82,8 +82,8 @@ Implémentation par sous-agents Opus, mesures et commits par la session principa
 - **Plugin `20261105-ws-scissor` installé sur la quotidienne** depuis le CD de la Release 0.4.2 (`disks/pomppc-0.4.2-guest.iso`,
   sha256 du verrou vérifié), invité redémarré ; anciens bundle, GA et kext dans `/var/tmp/avant-ws-scissor-0412/` de l'invité,
   `disks/prebuilt` d'avant dans `bench/plugin/ws-scissor-pc-0412/prebuilt-avant.tar`. Matrice de contrôle verte sur mb, zen,
-  ut, d3, cmr (`bench/matrice/20261204-1355`, mb-pe rejoué au repos dans `-1422`). **`disks/prebuilt` n'est pas encore
-  aligné** sur ce CD (il porte toujours `20261102-modes`). **L'ombre de la barre de menus reste à voir à l'œil sur le PC.**
+  ut, d3, cmr (`bench/matrice/20261204-1355`, mb-pe rejoué au repos dans `-1422`). **`disks/prebuilt` aligné le 05/12** (bundle GL et
+  plugin GA repris de l'invité, identiques au CD ; kext et outils l'étaient déjà ; `Install POMPPC.app` diffère encore du CD). **L'ombre de la barre de menus reste à voir à l'œil sur le PC.**
 - **Matrice sur le PC : `-j mb,zen,ut,d3,cmr`.** Sans `-j`, elle joue aussi Prey, Nexuiz et Warcraft III, absents du disque du
   PC : rouges attendus (« le jeu a quitté avant la scène »), pas des régressions.
 - **Machine checks** : `ras-mc-ctl --errors` lu par l'utilisateur le 04/12 : **aucune MCE, aucune erreur mémoire ni PCIe depuis
