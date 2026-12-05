@@ -189,3 +189,42 @@ du noyau (`0x32000`-`0x3a000`).
 Aucun n'est innocenté, aucun n'est condamné ; le prochain pas n'est plus un A/B mais l'instruction des « sans
 PTE » de cmr, qui concerne d'abord `x-tlb-precise`, allumé par défaut.
 
+### Les « sans PTE » de cmr instruits (05/12, 11 h 30 - 14 h 20) : pas un défaut de `x-tlb-precise`
+
+Instruction par trace ordonnée (agent Opus), binaire instrumenté `~/src/qemu-pte/build` (copie de `~/src/qemu`
+11.1.4 + série, -O2, trace derrière `POMPPC_PTE_TRACE=1`, diff dans `bench/tcg/ab/pte-0512/instrumentation.diff`).
+cmr plein écran sous `TLBPVERIFY=16 RETVERIFY=1`, **sans levier** : `bench/tcg/ab/pte-0512/s1` (6 205 « sans
+PTE »), `s2` (65 862, une seule rafale), `s3` (0).
+
+**Verdict : lecture (a).** Aucune invalidation n'est manquée ; c'est xnu qui efface des PTE sans `tlbie`
+immédiat, et le vérificateur juge trop tôt.
+
+- [A] (trace, `pte-0512/extrait-trace.txt`, page de texte du noyau `0x34f000`) : l'entrée du TLB est remplie
+  depuis une PTE (`0x80000000 0x0034f113`, VSID 0) ; à la divergence, le mot 0 de la PTE est à zéro et le mot 1
+  intact ; entre le remplissage et la divergence, **aucun** `tlbie` de la classe de la page, aucun retrait de
+  classe, aucun vidage, sur aucun vCPU. Les 800 divergences détaillées de s1 ont cette forme.
+- [A] La rafale se termine par 64 `tlbie` consécutifs (`nip 0x9d840`) ; `x-tlb-precise` retire alors toutes
+  les classes, et les 278 entrées suivies en s2 sont toutes résolues à ce moment. Les compteurs ne bougent
+  plus ensuite.
+- [C] (désassemblage de `mach_kernel` 10.4.11, `_hw_rem_map`, chemin bloc `0x9d6c0`-`0x9d870`) : la
+  suppression d'un mapping bloc avance par tranches de 128 pages ; pour chaque page, xnu met à zéro le mot 0
+  de tous les emplacements « autogen » du PTEG, sans `tlbie` ; seule la dernière tranche fait `hwsync`, 64
+  `tlbie`, `tlbsync`. Les PTE d'identité du noyau qui partagent un PTEG avec le bloc sont donc effacées en
+  passant, et leur TLB n'est vidé qu'au balayage final.
+- [E] Un vrai 7400 garde lui aussi l'entrée jusqu'au balayage (rien ne l'oblige à la retirer avant). Tranché
+  par : *PowerPC Programming Environments* ch. 7, non relu ici. La traduction gardée est l'identité, celle
+  qu'une faute recréerait.
+- Déduit, non observé : le lien « collision de PTEG » (le `stw` qui efface n'a pas été vu directement, les
+  PTEG n'ont pas été recalculés) ; l'appelant de `hw_rem_map` (des blocs de 4 096 pages vers `0x81000000`,
+  sans doute l'ouverture PCI du GPU).
+
+**Conséquences.**
+- `x-tlb-precise` (allumé par défaut) n'est pas en cause : pas de correctif.
+- Le vérificateur est à affiner (proposition, non faite) : marquer l'origine de chaque entrée (BAT ou PTE) ;
+  une entrée remplie depuis une PTE et sans traduction se compte à part (« PTE retirée, `tlbie` pas encore
+  reçu »), une entrée de BAT sans traduction et tout « autre page » restent des divergences (le mutant T5 reste
+  attrapé). Cela touche `tcg/0031`, donc l'empreinte : à faire hors campagne.
+- **Ce que cela ne règle pas** : les « sans traduction » de `x-ret-verify` à `pc` du noyau (vus avec un
+  levier, 0 dans s1-s3 sans levier), le plantage du jeu et la **panique** du noyau avec les leviers. x8 et
+  `x-dbat-lite` restent éteints.
+

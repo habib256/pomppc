@@ -65,7 +65,7 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 05/12/2026, 11 h 45 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
+## 2. PC x86-64 : état au 05/12/2026, 14 h 40 (QEMU 11.1.4, plugin `20261105-ws-scissor`, VM quotidienne sur le rapide 11.1.4 ; levier x8 + `x-dbat-lite` éteint : panique de l'invité sous vérificateurs)
 
 **Séance du 04/12, demande de l'utilisateur : « mets à jour QEMU et tout le reste, puis stabilisation, puis optimisation ».**
 Implémentation par sous-agents Opus, mesures et commits par la session principale.
@@ -99,8 +99,12 @@ Implémentation par sous-agents Opus, mesures et commits par la session principa
   les leviers a fait paniquer le noyau invité** (« attempt to interlock mutex », `lev-0412-verif-cmr2/v-1/cmr-pe/gel/`),
   comme le 01/11 ; le témoin sous les mêmes vérificateurs tient 2 700 s sans panique ni divergence. Départage
   du 05/12 matin (`lev-0512-depart`, un levier seul par bras, 3 sessions) : pas de panique, mais des « sans traduction » à
-  `pc` du noyau dans les deux bras et un plantage du jeu avec `x-dbat-lite` : rien n'est départagé. À faire : instruire
-  les « sans PTE » de cmr (ils existent sans levier, donc `x-tlb-precise`). La VM quotidienne est sur le rapide 11.1.4 (9 h 46).
+  `pc` du noyau dans les deux bras et un plantage du jeu avec `x-dbat-lite` : rien n'est départagé. Les « sans PTE » de cmr
+  sont instruits (05/12, `pte-0512`) : xnu efface des PTE sans `tlbie` immédiat (`hw_rem_map`, blocs), le vérificateur juge
+  trop tôt, **`x-tlb-precise` n'est pas en cause**. La panique avec les leviers reste inexpliquée.
+- **Économiseur d'écran blanc** (signalé par l'utilisateur le 05/12, 14 h 15) : Flurry sort 100 % blanc ; ni le plugin
+  ws-scissor seul ni QEMU 11.1.4 seul n'en sont la cause (blanc aussi avec l'ancien plugin, et sous 11.1.2). En cours
+  d'instruction (agent Opus, `bench/saver-0512/`). La VM quotidienne est sur le rapide 11.1.4 (9 h 46).
 - **Endurance sur 11.1.4 faite** (05/12, `docs/endurance.md` §19) : 78 démarrages et 16 cycles de jeu, 0 incident, borne
   haute 4,7 %. Binaire rapide seulement, Colin McRae non piloté. Base `disks/tiger-endurance-pc-0512.qcow2`.
 - **Pas fait** : AppImage de la Release 0.4.2 à essayer (§4, point 3) ; CI et paquets sur 11.1.4
