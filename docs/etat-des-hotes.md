@@ -65,7 +65,36 @@ ou un bras témoin). Pour les défauts : reproduction avant correction et contr�
 travaux clos sont dans [CHANGELOG.md](../CHANGELOG.md), les études détaillées dans `docs/`.
 L'ancien tableau par domaine : `docs/archive/todo-par-domaines-2026-09-27.md`.
 
-## 2. PC x86-64 : état au 05/12/2026, 18 h 45 (QEMU 11.1.4, plugin `20261205-ci-rectlimit`, cadence DMA indépendante ; VM quotidienne sur le rapide PGO)
+## 2. PC x86-64 : état au 06/12/2026, 08 h 59 (QEMU 11.1.4, plugin `20261205-coreimage-r2` ; VM quotidienne sur le rapide PGO)
+
+**Deuxième séance des 05–06/12 : Core Image implémenté, identité NVIDIA demandée par l’utilisateur.**
+
+- **Calcul GPU automatique** : alias `NVIDIA GeForce 6800 (POMPPC qgpu compatibility)`
+  lorsque les capacités nécessaires sont présentes, identifiant GLI/CGL POMPPC conservé.
+  Aucun framework modifié. Statistiques ARB natives via `PROG_GETINFO`, seize images ARB
+  sans changer les huit coordonnées, pbuffers RGBA8 privés, conservation et textures.
+- **Preuves invitées** : cinq scènes CGL et Quartz sans option privée, maximum CPU/GPU
+  de 0 ou 1 sur 255 ; programmes de filtres exécutés sur qgpu. Le flou multipasse ne
+  dessine plus noir : attachement IOKit corrigé et couleur de bordure conservée.
+  Pbuffers RGBA/alpha exacts ; mappings, protections, isolation, générations et quotas
+  éprouvés. Témoin alias désactivé : calcul CPU. `bench/coreimage-proginfo-0512/`.
+- **Installation PC** : référence et rapide reconstruits, kext/plugin compilés sous Tiger,
+  installés sur développement et quotidienne ; `disks/prebuilt` aligné (kext + GL).
+  Sauvegarde quotidienne `/var/tmp/avant-coreimage-complet-0512/`, précompilés précédents
+  `bench/coreimage-proginfo-0512/prebuilt-avant.tar`. Les autres précompilés restent inchangés.
+- **Contrôles hôte** : 363 OK, zéro échec, sept ignorés ; registre pbuffer testé ensuite
+  après l’ajout de `getService`, sonde réelle verte. Rejeu de l’ancienne matrice désormais
+  vert pour les cinq jeux : module et bibliothèques NVIDIA sont tous deux en 595.112.07.
+  Matrice finale `bench/matrice/coreimage-0612-r2` : cinq verts (mb/zen/d3/ut fenêtre,
+  CMR plein écran), zéro repli. La première version avait ralenti CMR à 154 ms/image :
+  r2 évite les IPC pbuffer sur les textures CGS ordinaires et retrouve 83,2 (témoin 81,7).
+  Les cinq scènes Core Image et les pbuffers repassent à l’identique sur r2.
+  Développement arrêté ; quotidienne rendue au bureau dans ImGuiDock.
+- **M4 restant** : reconstruire QEMU puis installer **kext et plugin**, redémarrer et
+  reprendre les sondes Core Image et la matrice. Quartz Extreme est nécessaire au chemin
+  pbuffer. RGBA8 seulement, pas d’extension float annoncée. Observer aussi Dashboard et
+  les applications usuelles ; leurs effets ne sont pas prouvés par le seul statut système.
+  Son iTunes : validation M4 toujours à faire. Voir `docs/chantiers/coreimage.md`.
 
 **Séance du 05/12, Core Image et iTunes (Astra principal, agents Sol à la demande de l'utilisateur).**
 

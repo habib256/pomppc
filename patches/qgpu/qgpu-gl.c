@@ -1308,6 +1308,36 @@ static bool gl_prog_string(QgpuCore *c, QgpuProgram *p)
 
 static void gl_glsl_destroy(GlState *g, QgpuProgram *p);
 
+static bool gl_prog_getinfo(QgpuCore *c, QgpuProgram *p, uint32_t pname,
+                            uint32_t *value)
+{
+    GlState *g = c->be_priv;
+    GlProgram *gp = p->priv;
+    GLenum target = p->target == QGPU_PT_VERTEX ? GL_VERTEX_PROGRAM_ARB
+                                               : GL_FRAGMENT_PROGRAM_ARB;
+    GLint previous = 0, result = 0;
+    GLenum error;
+    if (!g->has_prog || !gp || !gl_make_current(g)) {
+        return false;
+    }
+    /* [B] ARB_vertex_program rev. 46, §6.1.12 : GetProgramivARB porte sur
+       l'objet lié. Sauvegarder la liaison, y compris si la requête échoue. */
+    gl_err_flush();
+    g->GetProgramivARB(target, GL_PROGRAM_BINDING_ARB, &previous);
+    if (glGetError() != GL_NO_ERROR) {
+        return false;
+    }
+    g->BindProgramARB(target, gp->id);
+    g->GetProgramivARB(target, (GLenum)pname, &result);
+    error = glGetError();
+    g->BindProgramARB(target, (GLuint)previous);
+    if (glGetError() != GL_NO_ERROR || error != GL_NO_ERROR) {
+        return false;
+    }
+    *value = (uint32_t)result;
+    return true;
+}
+
 static void gl_prog_destroy(QgpuCore *c, QgpuProgram *p)
 {
     GlState *g = c->be_priv;
@@ -1389,6 +1419,30 @@ static bool gl_prog_probe(GlState *g)
 
 /* Au dessin : lie le programme de la cible et pousse ses paramètres. `w` est
    l'indice QGPU_PROG_*, `pg` le jeu du contexte invité courant. */
+/* [B] ARB_fragment_program rev. 28, §6.1.12 : image units et coordonnées
+   sont deux limites distinctes. Sonder la dernière image sans ajouter de
+   coordonnées ni de matrices au contrat qgpu. */
+static bool gl_arb16_probe(GlState *g)
+{
+    static const char fp[] = "!!ARBfp1.0\nTEX result.color, fragment.texcoord[0], texture[15], 2D;\nEND\n";
+    GLint units = 0;
+    GLuint id = 0;
+    bool ok;
+    gl_err_flush();
+    glGetIntegerv(GL_MAX_TEXTURE_IMAGE_UNITS, &units);
+    if (!gl_err_ok() || units < QGPU_MAX_IMAGE_UNITS) {
+        return false;
+    }
+    g->GenProgramsARB(1, &id);
+    g->BindProgramARB(GL_FRAGMENT_PROGRAM_ARB, id);
+    ok = gl_prog_compile(g, GL_FRAGMENT_PROGRAM_ARB, fp, sizeof(fp) - 1,
+                         "d'essai (16 images ARB)");
+    g->BindProgramARB(GL_FRAGMENT_PROGRAM_ARB, 0);
+    g->DeleteProgramsARB(1, &id);
+    gl_err_flush();
+    return ok;
+}
+
 static void gl_prog_use(GlState *g, QgpuProgSet *pg, int w, QgpuProgram *p, float surf_h)
 {
     GLenum target = w == QGPU_PROG_VP ? GL_VERTEX_PROGRAM_ARB : GL_FRAGMENT_PROGRAM_ARB;
@@ -2100,7 +2154,10 @@ static bool gl_init(QgpuCore *c)
         /* v16 : programmes ARB, annoncés seulement si un essai compile. */
         g->has_prog = gl_prog_probe(g);
         if (g->has_prog) {
-            c->caps |= QGPU_CAP_PROGRAMS;
+            c->caps |= QGPU_CAP_PROGRAMS | QGPU_CAP_PROG_GETINFO;
+            if (gl_arb16_probe(g)) {
+                c->caps |= QGPU_CAP_ARB16;
+            }
         }
         /* v21 : GLSL, annoncé seulement si un programme d'essai se lie
            (QGPU_GLSL=0 dans l'environnement : ne pas l'annoncer, A/B). */
@@ -3406,18 +3463,16 @@ static bool raw_trace(QgpuCore *c, const QgpuState *st, const QgpuGeom *gm,
    toute cible qu'un sampler lit sans que la texture de l'unité soit de cette
    cible (une unité échantillonnée sans texture rend du noir, comme sur une
    carte ; et une liaison laissée par un autre dessin ne doit pas fuir). */
-static void gl_glsl_use(QgpuCore *c, QgpuProgram *gp, QgpuTexture *const *tex, float surf_h)
+static bool gl_program_textures(QgpuCore *c, const uint8_t *samples,
+                                 QgpuTexture *const *tex)
 {
     GlState *g = c->be_priv;
-    GlGlsl *gg = gp->priv;
-    QgpuGlsl *q = gp->glsl;
     int u;
-
     for (u = 0; u < QGPU_MAX_IMAGE_UNITS; u++) {
-        uint8_t m = q->samples[u], have = 0;
+        uint8_t m = samples[u], have = 0;
         if (u >= QGPU_MAX_UNITS && tex[u]) {
             g->ActiveTexture(GL_TEXTURE0 + u);
-            gl_tex_sync(c, tex[u]);                  /* lie la texture */
+            if (!gl_tex_sync(c, tex[u])) return false; /* lie la texture */
         }
         if (!m) {
             continue;
@@ -3443,12 +3498,24 @@ static void gl_glsl_use(QgpuCore *c, QgpuProgram *gp, QgpuTexture *const *tex, f
         if ((m & QGPU_FPS_RECT) && g->has_rect) glBindTexture(GL_TEXTURE_RECTANGLE, 0);
     }
     g->ActiveTexture(GL_TEXTURE0);
+    return true;
+}
+
+static bool gl_glsl_use(QgpuCore *c, QgpuProgram *gp, QgpuTexture *const *tex, float surf_h)
+{
+    GlState *g = c->be_priv;
+    GlGlsl *gg = gp->priv;
+    QgpuGlsl *q = gp->glsl;
+
+    if (!gl_program_textures(c, q->samples, tex)) return false;
+    g->ActiveTexture(GL_TEXTURE0);
     g->UseProgram(gg->prog);
     g->glsl_cur = gg->prog;
     if (gg->fh_loc >= 0) {
         g->Uniform1f(gg->fh_loc, surf_h);
     }
     gl_glsl_uniforms(g, q);
+    return true;
 }
 
 static bool gl_draw_raw(QgpuCore *c, QgpuSurface *s, const QgpuState *st,
@@ -3691,7 +3758,9 @@ static bool gl_draw_raw(QgpuCore *c, QgpuSurface *s, const QgpuState *st,
                vertex.texcoord[u] d'une unité sans texture (gltest vpimm
                (b) : sans ceci, la coordonnée portée par le sommet n'était
                jamais liée et le programme lisait celle d'un autre dessin) */
-            if (!gp && !vp) {
+            /* ARB fragment seul : texture[9] peut lire fragment.texcoord[0]
+               sans image liée en 0 (Core Image ; gltest arbtex9). */
+            if (!gp && !vp && !fp) {
                 continue;
             }
             g->ActiveTexture(GL_TEXTURE0 + u);
@@ -3725,32 +3794,18 @@ static bool gl_draw_raw(QgpuCore *c, QgpuSurface *s, const QgpuState *st,
             }
         }
         if (gp) {
-            gl_glsl_use(c, gp, tex, (float)s->height);
+            ok = gl_glsl_use(c, gp, tex, (float)s->height);
         }
         if (vp) {
             gl_prog_use(g, c->cur_prg, QGPU_PROG_VP, vp, (float)s->height);
         }
         if (fp) {
-            /* 27/09 : une unité que le programme échantillonne mais qui n'a pas
-               de texture rend la texture 0 (incomplète : noir), comme sur une
-               vraie carte — et non la dernière liée par un autre dessin (le
-               reflet de la carrosserie de Colin McRae changeait d'un dessin à
-               l'autre, et le rejeu différait de la capture). */
-            for (u = 0; u < QGPU_MAX_UNITS; u++) {
-                uint8_t m = fp->fp_samples[u];
-                if (!m || tex[u]) {
-                    continue;
-                }
-                g->ActiveTexture(GL_TEXTURE0 + u);
-                if (m & QGPU_FPS_1D) glBindTexture(GL_TEXTURE_1D, 0);
-                if (m & QGPU_FPS_2D) glBindTexture(GL_TEXTURE_2D, 0);
-                if ((m & QGPU_FPS_3D) && g->has_tex) glBindTexture(GL_TEXTURE_3D, 0);
-                if ((m & QGPU_FPS_CUBE) && g->has_tex) glBindTexture(GL_TEXTURE_CUBE_MAP, 0);
-                if ((m & QGPU_FPS_RECT) && g->has_rect) glBindTexture(GL_TEXTURE_RECTANGLE, 0);
-            }
+            /* Même liaison des images 8..15 et effacement des cibles absentes
+               que GLSL ; aucun état de coordonnées supplémentaire. */
+            ok = gl_program_textures(c, fp->fp_samples, tex) && ok;
             gl_prog_use(g, c->cur_prg, QGPU_PROG_FP, fp, (float)s->height);
         }
-        ok = gl_err_ok();
+        ok = gl_err_ok() && ok;
     }
     if (ok) {
         g->ClientActiveTexture(GL_TEXTURE0);
@@ -4369,6 +4424,7 @@ const QgpuBackend qgpu_backend_gl = {
     .query_result   = gl_query_result,
     .query_destroy  = gl_query_destroy,
     .prog_string    = gl_prog_string,      /* v16 */
+    .prog_getinfo   = gl_prog_getinfo,
     .prog_destroy   = gl_prog_destroy,
     .glsl_link      = gl_glsl_link,        /* v21 */
     .tex_copy       = gl_tex_copy,         /* 27/09 : copie GPU */

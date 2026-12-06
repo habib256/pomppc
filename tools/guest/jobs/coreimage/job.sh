@@ -5,6 +5,7 @@
 # stage.sh coreimage /tmp/ci ; devloop.py run /tmp/ci
 # Un fichier required-speed contenant 0 active le diagnostic prive Tiger.
 # Un fichier null-pixelformat contenant 1 active le diagnostic CGLS.
+# Un fichier screen-mask contenant 1 choisit le format accéléré de l’écran.
 # Les images sont comparees SUR L'HOTE avec tools/gl/cicmp.py ; le succes
 # de ce job ne prouve ni l'identite des pixels ni le calcul des filtres par GPU.
 . ./lib.sh
@@ -25,10 +26,16 @@ if [ -f null-pixelformat ]; then
         *) echo "null-pixelformat : seule la valeur de diagnostic 1 est admise"; exit 2 ;;
     esac
 fi
+if [ -f screen-mask ]; then
+    case "$(cat screen-mask)" in
+        1) extra="$extra CITEST_SCREEN_MASK=1" ;;
+        *) echo "screen-mask : seule la valeur 1 est admise"; exit 2 ;;
+    esac
+fi
 failed=0
 printf 'mode,scene,rc\n' > "$OUT/status.csv"
-for mode in cpu gl; do
-    for scene in identity invert sepia blur; do
+for mode in cpu gl quartz; do
+    for scene in identity invert sepia blur composite; do
         gui_run "env $extra CITEST_REQUIRE=POMPPC POMPPC_GL_STATS=1 POMPPC_GL_NOTE=$PWD/note-$mode-$scene.txt ./citest $mode $scene $PWD/$mode-$scene.ppm" \
             120 > "$OUT/$mode-$scene.txt" 2>&1
         rc=$?

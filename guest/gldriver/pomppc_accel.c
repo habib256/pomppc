@@ -131,12 +131,92 @@
 #include <sys/ucontext.h>
 #include <mach-o/dyld.h>
 #include <crt_externs.h>
+#include <CoreFoundation/CoreFoundation.h>
 #include <IOKit/IOKitLib.h>
+#include <IOKit/graphics/IOAccelTypes.h>
 
 #include "qgpu_proto.h"
 #include "pomppc_gld.h"
 #include "pomppc_qgpu.h"
 #include "pomppc_stpatch.h"
+
+/* [B] SDK Tiger IOAccelTypes.h : IOAccelSurfaceInformation (68 octets PPC).
+ * [C] IOKit Tiger IOAccelCreateSurface 0x90afbd8c : IOAccelConnect est le
+ * port IOServiceOpen ; SurfaceControl 0x90afbf7c = méthode16, 2 scalaires→1.
+ * Les fonctions sont résolues sans dépendance sur un header privé. */
+static struct {
+    io_service_t service;
+    int made;                          /* G.mu : un backing PB a existé ici */
+    IOReturn (*create)(io_service_t, UInt32, UInt32, io_connect_t *);
+    IOReturn (*read)(io_connect_t, IOAccelSurfaceInformation *, UInt32);
+    IOReturn (*write)(io_connect_t, IOAccelSurfaceInformation *, UInt32);
+    IOReturn (*read_end)(io_connect_t);
+    IOReturn (*write_end)(io_connect_t);
+    IOReturn (*destroy)(io_connect_t);
+} PB;
+static pthread_once_t pb_once = PTHREAD_ONCE_INIT;
+static void pb_init(void)
+{
+    CFTypeRef value;
+    int version = 0;
+    io_service_t service = IOServiceGetMatchingService(kIOMasterPortDefault,
+                                      IOServiceMatching("POMPPCAccelerator"));
+    if (!service)
+        return;
+    value = IORegistryEntryCreateCFProperty(service, CFSTR("POMPPCRGBAPBuffers"),
+                                            kCFAllocatorDefault, 0);
+    if (value) {
+        if (CFGetTypeID(value) == CFNumberGetTypeID())
+            CFNumberGetValue((CFNumberRef)value, kCFNumberIntType, &version);
+        CFRelease(value);
+    }
+    PB.create = dlsym(RTLD_DEFAULT, "IOAccelCreateSurface");
+    PB.read = dlsym(RTLD_DEFAULT, "IOAccelReadLockSurface");
+    PB.write = dlsym(RTLD_DEFAULT, "IOAccelWriteLockSurface");
+    PB.read_end = dlsym(RTLD_DEFAULT, "IOAccelReadUnlockSurface");
+    PB.write_end = dlsym(RTLD_DEFAULT, "IOAccelWriteUnlockSurface");
+    PB.destroy = dlsym(RTLD_DEFAULT, "IOAccelDestroySurface");
+    if (version == 1 && PB.create && PB.read && PB.write && PB.read_end &&
+        PB.write_end && PB.destroy)
+        PB.service = service;
+    else
+        IOObjectRelease(service);
+}
+static int pb_available(void)
+{
+    pthread_once(&pb_once, pb_init);
+    return PB.service != IO_OBJECT_NULL;
+}
+static int pb_control(io_connect_t port, UInt32 selector)
+{
+    UInt32 result = 0;
+    return IOConnectMethodScalarIScalarO(port, 16, 2, 1, selector, (UInt32)0,
+                                        &result) == KERN_SUCCESS && result == 1;
+}
+static io_connect_t pb_lookup(unsigned long sid)
+{
+    io_connect_t port = IO_OBJECT_NULL;
+    /* Sans MAKE dans ce processus, aucun backing privé ne peut exister :
+     * ne pas payer trois IPC par texture CGS (SURFTEX des jeux). Ce témoin
+     * reste posé après détachement/destruction de contexte : le propriétaire
+     * CGL peut encore vivre et son SID reste lisible par alias. Sous G.mu. */
+    if (!PB.made || !sid || !pb_available() ||
+        PB.create(PB.service, sid, 4, &port) != KERN_SUCCESS)
+        return IO_OBJECT_NULL;
+    if (!pb_control(port, POMPPC_SURFACE_LOOKUP_RGBA8)) {
+        PB.destroy(port);
+        return IO_OBJECT_NULL;
+    }
+    return port;
+}
+static int pb_exists(unsigned long sid)
+{
+    io_connect_t port = pb_lookup(sid);
+    if (!port)
+        return 0;
+    PB.destroy(port);
+    return 1;
+}
 
 /* v18 — DRAW_NATIVE : dessin depuis des tampons hôte BRUTS (copies telles
    quelles des VBO de l'application), sans empaquetage par l'invité. Contrat
@@ -174,7 +254,7 @@
 #define QGPU_NATTR_GEN(k)       QGPU_NA_GEN(k)
 #define QGPU_NATTR_NORMALIZED   QGPU_NA_NORMALIZED
 #endif
-#define POMPPC_PLUGIN_REV "20261205-ci-rectlimit"
+#define POMPPC_PLUGIN_REV "20261205-coreimage-r2"
 /* A4 : bloc d'état allumé par défaut depuis l'A/B d'intégration du 30/09
    (bench/matrice/ab-geo-a4tout) ; POMPPC_GL_STATEBLK=0 l'éteint */
 #define STATEBLK_DEFAULT 1
@@ -550,7 +630,7 @@ static void buf_raw_invalidate_from(unsigned long from);
 #define TU_LOD_BIAS      0x3c     /* float : GL_TEXTURE_LOD_BIAS de l'unité (glTexEnv
                                      GL_TEXTURE_FILTER_CONTROL), sonde v14probe */
 #define GL_MAX_TEXUNITS  8
-/* v21 : unités d'IMAGE (échantillonneurs GLSL), 16 dans GLEngine
+/* v21 / ARB16 : unités d'IMAGE, 16 dans GLEngine
    (_gleInitTextureState, table des textures liées de 16 × 5 cibles) ; les 8
    premières seules ont coordonnées et environnement. */
 #define IMG_UNITS        QGPU_MAX_IMAGE_UNITS
@@ -754,7 +834,8 @@ typedef struct PProg {
     unsigned long  parsed_len;          /*   ont été tirés (prog_parse) */
     unsigned char  fp_unit[IMG_UNITS];  /* fragments : masque TU_ENABLE de la
                                                 cible échantillonnée par unité */
-    int            fp_units_bad;        /* fragments : texture[u >= 4] ou cible inconnue */
+    int            fp_units_bad;        /* fragments : unité hors capacité ou cible inconnue */
+    unsigned long  fp_coord_n;          /* préfixe de coordonnées fragment.texcoord nécessaire */
     unsigned long  vp_need;             /* sommets : entrées vertex.* lues par le texte
                                            (VPN_*) ; 0 = pas encore relu */
     unsigned long  vp_attr;             /* sommets : bit k = le texte lit vertex.attrib[k]
@@ -946,6 +1027,8 @@ typedef struct PCtx {
     void          *us_dt[IMG_UNITS];
     struct PTex   *us_t[IMG_UNITS];
     unsigned long  us_del;
+    unsigned long pb_sid;             /* SID, jamais un pointeur CGLPBuffer */
+    io_connect_t pb_owner;             /* port emprunté ; propriétaire CGL */
     unsigned char *fullscreen_buf;      /* owned software back buffer for CGL fullscreen */
     unsigned long  fullscreen_w, fullscreen_h;
     /* 29/10 (Quartz Extreme) : zone de la surface d'écran du WindowServer. Le
@@ -981,7 +1064,7 @@ typedef struct PCtx {
     PProg         *cur_vp, *cur_fp;     /* ce que l'hôte a lié (PROG_BIND) */
     /* ── v21 : programmes GLSL ── */
     int            glsl_on;             /* un objet programme GLSL est courant (gctx+0x5430) */
-    int            img_n;               /* unités relevées : 16 sous fragments GLSL, 8 sinon */
+    int            img_n;               /* unités relevées : 16 sous GLSL/ARB16, 8 sinon */
     struct GProg  *glsl_rec;            /* le programme GLSL courant, s'il est suivi */
     struct GProg  *glsl_cur;            /* ce que l'hôte a lié (PROG_BIND GLSL) */
     struct GProg  *glsl_last;           /* dernière recherche objet → GProg */
@@ -1113,9 +1196,9 @@ typedef struct PCtx {
 static void prog_state(PCtx *p);
 static int prog_domain_ok(PCtx *p);
 static int prog_sync(PCtx *p);
-/* v21 : unités relevées pour le verdict (16 sous fragments GLSL, 8 sinon ;
+/* v21 / ARB16 : unités relevées pour le verdict (16 sous ces fragments, 8 sinon ;
    0 = prog_state pas encore passé), et première unité refusée : le device
-   n'en tient que G.units au pipeline fixe, 16 sous GLSL. */
+   n'en tient que G.units au pipeline fixe, 16 sous GLSL ou ARB16. */
 #define SCAN_N(p)   ((p)->img_n ? (p)->img_n : GL_MAX_TEXUNITS)
 #define UNIT_LIM(p) (SCAN_N(p) > GL_MAX_TEXUNITS ? SCAN_N(p) : \
                      (us_fp(p) ? G.units : G.fixed_units))
@@ -1313,7 +1396,8 @@ static struct {
                                            (QGPU_CAP_PROGRAMS) ; POMPPC_GL_PROG=0 les coupe */
     int             glsl;               /* v21 : programmes GLSL tenus par l'hôte
                                            (QGPU_CAP_GLSL) ; POMPPC_GL_GLSL=0 les coupe */
-    int             img_units;          /* unités d'image tenues (16 avec GLSL, sinon units) */
+    int             arb16;              /* QGPU_CAP_ARB16 : 16 samplers ARB, 8 coordonnées */
+    int             img_units;          /* unités d'image tenues (GLSL ou ARB16 : 16) */
     int             gensizes;           /* génériques à taille déclarée sur le chemin
                                            tableaux (QGPU_CAP_GEN_SIZES) ;
                                            POMPPC_GL_GENSIZES=0 revient à 4 flottants */
@@ -2975,7 +3059,8 @@ void pomppc_backend_init(void)
                d'Apple, sans GL_ARB_fragment_shader). */
             G.glsl = G.prog && G.q.version >= 21 && (G.q.caps & QGPU_CAP_GLSL) &&
                      !(getenv("POMPPC_GL_GLSL") && getenv("POMPPC_GL_GLSL")[0] == '0');
-            G.img_units = G.glsl ? IMG_UNITS : G.units;
+            G.arb16 = G.prog && (G.q.caps & QGPU_CAP_ARB16);
+            G.img_units = (G.glsl || G.arb16) ? IMG_UNITS : G.units;
             /* Transmission paresseuse des gldUpdateDispatch au GLDriver
                d'Apple (docs/re/dispatch-paresseux.md) : POMPPC_GL_LAZYAPPLE=1
                l'allume, =0 l'éteint ; sans la variable, LAZY_DEFAULT. */
@@ -5363,6 +5448,7 @@ static int tex_surface(const PTex *t, unsigned long *sid)
 }
 static PCtx *surf_source(unsigned long sid);
 static int upload_surftex(PCtx *p, PTex *t, unsigned long sid);
+static int upload_pbtex(PCtx *p, PTex *t, io_connect_t port, PCtx *src);
 
 /* Entrée du niveau l de la face f, dans l'objet de GLEngine. */
 static const unsigned char *cube_level(const void *drvtex, int f, int l)
@@ -5790,6 +5876,9 @@ static int texture_uploadable_full(PTex *t)
        que le drawable source soit rendu par l'hôte. */
     if (tex_surface(t, &sid)) {
         PCtx *src = surf_source(sid);
+        /* Une source attachée connue non-PB suit directement SURFTEX. */
+        if ((!src || src->pb_sid == sid) && pb_exists(sid))
+            return 1;
         /* 3e passe : SURF_TEX refusé par le plafond (nomem_seen) — Apple
            jusqu'à l'échéance, comme une texture ordinaire */
         if (!G.texpage && t->nomem_until > G.n_frames)
@@ -6622,7 +6711,7 @@ static int texture_unit_ok(PCtx *p, int u, TexUnit *tu)
     UScan *sc = us_get(p);
     unsigned long mask = sc ? sc->mask[u] : unit_mask(p, u);
     unsigned long units = sc ? sc->units : GLD_U32(p->ctx, CTX_TEXUNITS);
-    unsigned long env = U16(us, TU_ENV_MODE);
+    unsigned long env = u < QGPU_MAX_UNITS ? U16(us, TU_ENV_MODE) : 0x2100;
     /* v16 : sous un programme de fragments, l'environnement est ignoré par
        l'hôte — on ne le valide pas, il peut porter n'importe quoi */
     int fp = G.prog && p->fp_on && p->fp_rec && !p->fp_rec->refused;
@@ -6689,9 +6778,12 @@ static int texture_unit_ok(PCtx *p, int u, TexUnit *tu)
     }
     if (!upload_texture(p, tu->t))
         return 0;
-    ec = (const float *)(us + TU_ENV_COLOR);
     tu->env_mode = env;
-    tu->env_color = (to_u8(ec[3]) << 24) | (to_u8(ec[0]) << 16) | (to_u8(ec[1]) << 8) | to_u8(ec[2]);
+    tu->env_color = 0;
+    if (u < QGPU_MAX_UNITS) {
+        ec = (const float *)(us + TU_ENV_COLOR);
+        tu->env_color = (to_u8(ec[3]) << 24) | (to_u8(ec[0]) << 16) | (to_u8(ec[1]) << 8) | to_u8(ec[2]);
+    }
     return 1;
 }
 
@@ -7392,7 +7484,7 @@ static void state_units(PCtx *p, const TexInfo *ti, unsigned long *v)
         }
     }
     /* v21 : unités d'image 8..15 (texturage et texture seulement) */
-    for (u = QGPU_MAX_UNITS; G.glsl && u < IMG_UNITS; u++) {
+    for (u = QGPU_MAX_UNITS; u < G.img_units; u++) {
         const TexUnit *tu = ti ? &ti->u[u] : 0;
         kb = QGPU_SK_UNIT(u);
         v[kb + QGPU_SK_U_ENABLE] = tu && tu->t;
@@ -7703,7 +7795,7 @@ static void send_state(PCtx *p, const TexInfo *ti, int raw)
        chemins ; un device plus ancien refuserait ces clés */
     if (G.units > 4) { rg[nr].lo = QGPU_SK_TEXTURE4; rg[nr].hi = QGPU_SK_TEX_LOD_BIAS4 + 4; nr++; }
     /* v21 : unités d'image 8..15 (GLSL) */
-    if (G.glsl) { rg[nr].lo = QGPU_SK_TEXTURE8; rg[nr].hi = QGPU_SK_UNIT(IMG_UNITS - 1) + 4; nr++; }
+    if (G.img_units > QGPU_MAX_UNITS) { rg[nr].lo = QGPU_SK_TEXTURE8; rg[nr].hi = QGPU_SK_UNIT(IMG_UNITS - 1) + 4; nr++; }
     if (skip && !G.stcheck) {
         /* Lot 4 : seules les clés des unités (verdict) et des programmes
            peuvent différer de p->st ; on ne compare qu'elles, dans l'ordre des
@@ -7832,7 +7924,7 @@ static int state_ranges(int lo[6], int hi[6])
     if (G.tex14) { lo[nr] = QGPU_SK_TEX_LOD_BIAS0; hi[nr] = QGPU_SK_POINT_ATT_QUAD + 1; nr++; }
     if (G.prog) { lo[nr] = QGPU_SK_VERTEX_PROGRAM; hi[nr] = QGPU_SK_FRAGMENT_PROGRAM + 1; nr++; }
     if (G.units > 4) { lo[nr] = QGPU_SK_TEXTURE4; hi[nr] = QGPU_SK_TEX_LOD_BIAS4 + 4; nr++; }
-    if (G.glsl) { lo[nr] = QGPU_SK_TEXTURE8; hi[nr] = QGPU_SK_UNIT(IMG_UNITS - 1) + 4; nr++; }
+    if (G.img_units > QGPU_MAX_UNITS) { lo[nr] = QGPU_SK_TEXTURE8; hi[nr] = QGPU_SK_UNIT(IMG_UNITS - 1) + 4; nr++; }
     return nr;
 }
 
@@ -8248,7 +8340,8 @@ static void send_state_blk(PCtx *p, const TexInfo *ti, int raw)
              (p->stencil ? QGPU_SB_F_STENCIL : 0) | (G.stblk_check ? QGPU_SB_F_CHECK : 0) |
              (G.v7 ? QGPU_SB_F_V7 : 0) | (G.v8 ? QGPU_SB_F_V8 : 0) |
              (G.tex14 ? QGPU_SB_F_TEX14 : 0) | (G.prog ? QGPU_SB_F_PROG : 0) |
-             (G.units > 4 ? QGPU_SB_F_UNITS8 : 0) | (G.glsl ? QGPU_SB_F_GLSL : 0);
+             (G.units > 4 ? QGPU_SB_F_UNITS8 : 0) |
+             (G.img_units > QGPU_MAX_UNITS ? QGPU_SB_F_GLSL : 0);
         if (G.stpatch && stpatch_try(p, ti, raw, fl, sbits, g))
             goto state_written;
         c = reserve(p, G.stblk_check ? QGPU_LEN_STATE_BLOCK_CHECK : QGPU_LEN_STATE_BLOCK);
@@ -9453,11 +9546,17 @@ static long pp_destroy(void *ctx, unsigned long handle)
     pthread_mutex_unlock(&G.mu);
     return ((pp_destroy_fn)pomppc_real[GLD_DestroyPipelineProgram])(ctx, handle);
 }
+static int prog_native_info(PProg *r, unsigned long pname, unsigned long *out);
+
 static long pp_getinfo(void *ctx, unsigned long handle, unsigned long pname, void *out)
 {
     PProg *r;
     pthread_mutex_lock(&G.mu);
     r = pprog_of(handle);
+    if (r && out && prog_native_info(r, pname, (unsigned long *)out)) {
+        pthread_mutex_unlock(&G.mu);
+        return 0;
+    }
     if (r)
         handle = r->apple;
     pthread_mutex_unlock(&G.mu);
@@ -9794,7 +9893,7 @@ static void text_fp_units(PProg *r, const char *s, unsigned long n)
         else if (j + 2 <= n && !memcmp(s + j, "3D", 2)) m = 2;
         else if (j + 4 <= n && !memcmp(s + j, "CUBE", 4)) m = 1;
         else if (j + 4 <= n && !memcmp(s + j, "RECT", 4)) m = 4;
-        if (u >= (unsigned long)pomppc_backend_units() || !m ||
+        if (u >= (unsigned long)(G.arb16 ? IMG_UNITS : pomppc_backend_units()) || !m ||
             (r->fp_unit[u] && r->fp_unit[u] != m))
             r->fp_units_bad = 1;
         else
@@ -9932,9 +10031,21 @@ static void prog_parse(PProg *r)
     r->local_n = text_max_index(text, len, "program.local");
     if (r->env_n > PP_PARAMS(t)) r->env_n = PP_PARAMS(t);
     if (r->local_n > PP_PARAMS(t)) r->local_n = PP_PARAMS(t);
-    if (t)
+    if (t) {
+        unsigned long i;
         text_fp_units(r, text, len);
-    else
+        r->fp_coord_n = text_max_index(text, len, "fragment.texcoord");
+        /* Forme sans indice = texcoord[0]. Sur-estimer un commentaire ne
+           supprime aucune coordonnée ; un indice non littéral garde les 8. */
+        if (!r->fp_coord_n)
+            for (i = 0; i + 17 <= len; i++)
+                if (!memcmp(text + i, "fragment.texcoord", 17)) {
+                    r->fp_coord_n = 1;
+                    break;
+                }
+        if (r->fp_coord_n > QGPU_MAX_UNITS)
+            r->fp_coord_n = QGPU_MAX_UNITS;
+    } else
         r->vp_need = text_vp_inputs(text, len, &r->vp_attr);
     r->parsed_text = text;
     r->parsed_len = len;
@@ -9969,6 +10080,8 @@ static void prog_state(PCtx *p)
             prog_parse(r);
         if (t) { p->fp_on = 1; p->fp_rec = r; } else { p->vp_on = 1; p->vp_rec = r; }
     }
+    if (G.arb16 && p->fp_on)
+        p->img_n = IMG_UNITS;
 }
 
 /* Le domaine, côté programmes (après prog_state). */
@@ -10151,6 +10264,61 @@ retry_prog:
             len, r->env_n, r->local_n, r->refused ? " REFUSÉ par l'hôte" : " compilé",
             (t && r->fp_units_bad) ? " (unités hors bornes)" : "");
     return !r->refused;
+}
+
+/* [C] GLEngine 10.4.6, glGetProgramivARB_Exec 0x216f4 : le pname GL est
+ * transmis tel quel, la sortie est un u32 ; le retour du pilote est ignoré.
+ * [C] GeForce3GLDriver 10.4, 0x6cfec..0x6d01c : compiler à la requête,
+ * rendre zéro si la compilation échoue. Aucun compte positif inventé.
+ * UNDER_NATIVE_LIMITS est calculé par GLEngine avec ces comptes et cfg.
+ * Sous G.mu ; aucune activation de programme ni surface n'est nécessaire. */
+static int prog_native_info(PProg *r, unsigned long pname, unsigned long *out)
+{
+    PCtx *p;
+    unsigned long target, off, *c;
+    long st;
+    if (!G.prog || !(G.q.caps & QGPU_CAP_PROG_GETINFO) || r->orphan || !r->obj)
+        return 0;
+    target = U16(r->obj, 0x4c8);
+    if (target != QGPU_PT_VERTEX && target != QGPU_PT_FRAGMENT)
+        return 0;
+    switch (pname) {
+    case 0x88a2:                       /* NATIVE_INSTRUCTIONS */
+    case 0x88a6:                       /* NATIVE_TEMPORARIES */
+    case 0x88aa:                       /* NATIVE_PARAMETERS */
+    case 0x88ae:                       /* NATIVE_ATTRIBS */
+        break;
+    case 0x88b2:                       /* NATIVE_ADDRESS_REGISTERS */
+        if (target != QGPU_PT_VERTEX) return 0;
+        break;
+    case 0x8808:                       /* NATIVE_ALU_INSTRUCTIONS */
+    case 0x8809:                       /* NATIVE_TEX_INSTRUCTIONS */
+    case 0x880a:                       /* NATIVE_TEX_INDIRECTIONS */
+        if (target != QGPU_PT_FRAGMENT) return 0;
+        break;
+    default:
+        return 0;
+    }
+    *out = 0;
+    /* L'id appartient au contexte créateur, y compris si GLEngine interroge
+       une poignée partagée depuis un autre contexte. */
+    p = find_ctx(r->ctx);
+    if (!p || G.state <= 0 || p->broken || p->qctx < 0 || !prog_ensure(p, r))
+        return 1;
+    flush();                           /* isoler le statut de la requête */
+    if (!arena_alloc(4, &off))
+        return 1;
+    c = reserve(p, QGPU_LEN_PROG_GETINFO);
+    c[0] = QGPU_CMD_HDR(QGPU_OP_PROG_GETINFO, QGPU_LEN_PROG_GETINFO);
+    c[1] = (unsigned long)r->id;
+    c[2] = pname;
+    c[3] = G.q.base + off;
+    st = submit_probe();                /* attend l'hôte avant de lire BAR0 */
+    if (st == QGPU_ST_OK)
+        *out = *(const unsigned long *)(G.q.win + off);
+    gl_note("PROG info %ld cible %04lx pname %04lx : %lu statut %ld\n",
+            r->id, target, pname, *out, st);
+    return 1;
 }
 
 /* n × 4 flottants d'une table de GLEngine → arène, assainis (put_f) ; 0 si
@@ -11087,7 +11255,7 @@ static int geom_texture_unit_ok(PCtx *p, UScan *sc, int u)
     unsigned char *g = gls(p);
     {
         unsigned char *us = g + GS_TEXUNIT0 + u * GS_TEXUNIT_SIZE;
-        unsigned long mask, env = U16(us, TU_ENV_MODE);
+        unsigned long mask, env = u < QGPU_MAX_UNITS ? U16(us, TU_ENV_MODE) : 0x2100;
         TexUnit tu;
         void *dt;
         if (sc) {
@@ -11275,6 +11443,16 @@ static unsigned long geom_format(PCtx *p)
             }
         }
     }
+    /* [A] Core Image Tiger blur, 05/12 : les samplers 8/9 lisent les
+       coordonnées 0..5. Sans VP, le pipeline fixe doit produire ces
+       coordonnées indépendamment de l'unité d'image qui les échantillonne.
+       Avec VP, ses entrées/sorties restent régies par son propre texte. */
+    if (G.arb16 && p->fp_on && p->fp_rec && !p->vp_on)
+        for (u = 0; u < (int)p->fp_rec->fp_coord_n; u++) {
+            fmt |= QGPU_VF_TEX(u);
+            if (texgen_needs_normal(p, u))
+                normal = 1;
+        }
     if (normal)
         fmt |= QGPU_VF_NORMAL;
     /* v16 : attributs génériques 1..7 actifs (mot haut du masque du VAO, bit k
@@ -17003,7 +17181,7 @@ static PCtx *surf_source(unsigned long sid)
            tampon privé, son drawable n'a plus de surface CGS — c'est qe_sid
            qui la nomme (cibles de rendu cachées d'IndirectX, Colin McRae :
            sans ceci, repli chez Apple et plantage dans glrPolyRGB000) */
-        if ((gd && GLD_U32(gd, GD_TSID) == sid) || (q->qe_sid && q->qe_sid == sid))
+        if (q->pb_sid == sid || (gd && GLD_U32(gd, GD_TSID) == sid) || (q->qe_sid && q->qe_sid == sid))
             return q;
     }
     {
@@ -17118,6 +17296,9 @@ static int upload_surftex(PCtx *p, PTex *t, unsigned long sid)
     int rect = tex_is_rect(t), k;
     PCtx *src = surf_source(sid);
 
+    io_connect_t pb = (!src || src->pb_sid == sid) ? pb_lookup(sid) : IO_OBJECT_NULL;
+    if (pb)
+        return upload_pbtex(p, t, pb, src);
     t->remote = 0;
     if (!src && pomppc_ws_process())
         return upload_remote_surftex(p, t, sid);
@@ -17298,6 +17479,92 @@ static int dump_upload_level(PCtx *p, PTex *t, unsigned long tgt, unsigned long 
         c[12] = G.q.base + off; c[13] = w * 4; c[14] = 0;
     }
     return 1;
+}
+
+/* Le SID du kext reste la référence après détachement ou réutilisation du
+ * contexte source. La copie transitoire ne survit pas à cet appel. */
+static int upload_pbtex(PCtx *p, PTex *t, io_connect_t port, PCtx *src)
+{
+    IOAccelSurfaceInformation info;
+    unsigned char *pixels = NULL, *gp = (unsigned char *)GLD_U32(t->drvtex, DT_PARAMS);
+    unsigned long *c, y, w, h, prm[4];
+    static const unsigned long keys[4] = {
+        QGPU_TP_MIN_FILTER, QGPU_TP_MAG_FILTER, QGPU_TP_WRAP_S, QGPU_TP_WRAP_T };
+    int k, ok = 0, locked = 0, rect = tex_is_rect(t);
+    if (src && src->pb_owner)
+        sync_to_sw_locked(src, 0);
+    memset(&info, 0, sizeof(info));
+    if (PB.read(port, &info, sizeof(info)) != KERN_SUCCESS)
+        goto done;
+    locked = 1;
+    w = info.width; h = info.height;
+    if (!info.address[0] || info.pixelFormat != 4 || !w || !h ||
+        w > QGPU_MAX_TEX_DIM || h > QGPU_MAX_TEX_DIM || info.rowBytes < w * 4)
+        goto done;
+    pixels = malloc(w * h * 4);
+    if (!pixels)
+        goto done;
+    /* [A] Tiger 10.4.11, bench/coreimage-proginfo-0512/validation-service :
+     * pbuffertest valide les quatre quadrants après A→B→A et détachement.
+     * Drawable53 top-down, texture pbuffer bottom-up : retournement comme
+     * COPY_TEX (SURF_TEX CGS garde au contraire le haut). */
+    for (y = 0; y < h; y++)
+        memcpy(pixels + y * w * 4, (const unsigned char *)info.address[0] +
+               (h - 1 - y) * info.rowBytes, w * 4);
+    if (G.texpage && G.tex_budget) {
+        void *drvtex = t->drvtex;
+        unsigned long epoch = tex_del_epoch;
+        tex_make_room(p, t, w * h * 4, 0);
+        if (tex_del_epoch != epoch && find_tex(drvtex) != t)
+            goto done;
+    }
+    if (t->qtex < 0) {
+        int r = tex_id_reserve(p, t, QGPU_LEN_TEX_CREATE3, &c);
+        if (!r)
+            goto done;
+        if (r != 2) {
+            c[0] = QGPU_CMD_HDR(QGPU_OP_TEX_CREATE3, QGPU_LEN_TEX_CREATE3);
+            c[1] = t->qtex; c[2] = rect ? QGPU_TT_RECTANGLE : QGPU_TT_2D;
+            t->prm_valid = 0;
+            VD_BUMP();
+        }
+    }
+    if (!dump_upload_level(p, t, rect ? QGPU_TT_RECTANGLE : QGPU_TT_2D,
+                            w, h, 0x1908, pixels))
+        goto done;
+    prm[0] = gp ? U16(gp, TP_MIN) : 0x2601;
+    prm[1] = gp ? U16(gp, TP_MAG) : 0x2601;
+    prm[2] = gp ? U16(gp, TP_WRAP_S) : 0x812F;
+    prm[3] = gp ? U16(gp, TP_WRAP_T) : 0x812F;
+    if (prm[0] != 0x2600 && prm[0] != 0x2601)
+        prm[0] = (prm[0] == 0x2700 || prm[0] == 0x2702) ? 0x2600 : 0x2601;
+    for (k = 0; k < 4; k++) {
+        if (k >= 2 && rect && (prm[k] == 0x2901 || prm[k] == 0x8370))
+            prm[k] = 0x812F;
+        c = reserve(p, QGPU_LEN_TEX_PARAM);
+        c[0] = QGPU_CMD_HDR(QGPU_OP_TEX_PARAM, QGPU_LEN_TEX_PARAM);
+        c[1] = t->qtex; c[2] = keys[k]; c[3] = prm[k];
+        t->prm[k] = prm[k];
+    }
+    for (k = 4; k < 14; k++) t->prm[k] = ~0UL;
+    /* Le pbuffer change l'origine des pixels, pas les paramètres de l'objet
+     * texture : CLAMP_TO_BORDER doit recevoir la couleur demandée, comme
+     * upload_texture_levels. Laisser le zéro du backend écrête les filtres
+     * qui encodent un biais dans leurs images intermédiaires. */
+    t->prm[9] = gp ? tex_border(gp) : 0;
+    c = reserve(p, QGPU_LEN_TEX_PARAM);
+    c[0] = QGPU_CMD_HDR(QGPU_OP_TEX_PARAM, QGPU_LEN_TEX_PARAM);
+    c[1] = t->qtex; c[2] = QGPU_TP_BORDER_COLOR; c[3] = t->prm[9];
+    t->prm_valid = 1; t->dirty = 0; t->remote = 0; t->host_only = 1;
+    t->surf_copied = 1; t->surf_src = NULL;
+    t->host_bytes = w * h * 4; t->last_use = ++G.tex_clock;
+    t->up_seq = G.sub_seq;
+    ok = 1;
+done:
+    free(pixels);
+    if (locked) PB.read_end(port);
+    PB.destroy(port);
+    return ok;
 }
 
 /* Relit le niveau 0 de t (TEX_READBACK, synchrone) dans un tampon malloc
@@ -17760,6 +18027,10 @@ static void pomppc_accel_unload(void) __attribute__((destructor));
 static void pomppc_accel_unload(void)
 {
     crash_hook_remove();
+    if (PB.service) {
+        IOObjectRelease(PB.service);
+        PB.service = IO_OBJECT_NULL;
+    }
 }
 
 static void crash_hook_check(void)
@@ -17955,18 +18226,22 @@ static struct {
     long (*notify)(unsigned long cid, unsigned long wid, unsigned long sid,
                   const long *rect, long h);
     const unsigned long *services;      /* liste d'OpenGL.framework (_glc_io_data + 4) */
+    unsigned long display_mask;         /* écrans associés à CE plugin par GLEngine */
     unsigned long service;              /* celui que glcBindSurface a reconnu */
     io_connect_t  conn;
     int           open;                 /* 0 inconnu, 1 ouvert, -1 refusé */
 } QA;
 
-void pomppc_set_glc(unsigned long services, unsigned long index, unsigned long flush,
+void pomppc_set_glc(unsigned long services, unsigned long display_mask, unsigned long flush,
                     unsigned long bind)
 {
     QA.notify = (void *)flush;
     QA.bind = (void *)bind;
     QA.services = (const unsigned long *)services;
-    (void)index;                        /* pas l'index du service (vu : 1 pour un seul) */
+    /* [C] GLEngine 10.4.6, _glepValidatePlugin 0x1bbc : r5 = plugin+0x110,
+       masque réuni par _glepLoadRenderers pour les framebuffers du plugin.
+       Ce n'est pas un index dans services ; zéro reste zéro sans écran. */
+    QA.display_mask = display_mask;
 }
 
 static int qa_open(void)
@@ -18553,6 +18828,99 @@ static long attach_buffer(void *ctx, unsigned long w, unsigned long h)
         gl_note("fullscreen attach FAIL %ld\n", result);
     }
     pthread_mutex_unlock(&G.mu);
+    return result;
+}
+
+/* [C] GLEngine Tiger gldAttach90 transmet CGLPBuffer entier : SID+8,
+ * dimensions+18/+1c, IOAccelConnect+2c. GLDriver logiciel refuse90 ; son
+ * descripteur53 reçoit le mapping du propriétaire CGL, jamais un malloc. */
+long pomppc_attach_pbuffer(void *ctx, const void *pb)
+{
+    IOAccelSurfaceInformation info;
+    io_connect_t owner;
+    io_service_t service = IO_OBJECT_NULL;
+    unsigned long desc[4], sid, w, h;
+    unsigned char db;
+    PCtx *p;
+    long result;
+    kern_return_t kr;
+    UInt32 made = 0;
+    if (!pb || !pb_available()) {
+        gl_note("pbuffer refuse: pb %p available %d\n", pb, pb_available());
+        return 10000;                   /* kCGLBadAttribute */
+    }
+    owner = GLD_U32(pb, 0x2c);
+    sid = GLD_U32(pb, 8);
+    w = GLD_U32(pb, 0x18); h = GLD_U32(pb, 0x1c);
+    gl_note("pbuffer input: ctx %p pb %p sid %lx owner %x %lux%lu mode %lx "
+            "target %lx format %lx maxlevel %lu service %lx\n", ctx, pb, sid, owner,
+            w, h, GLD_U32(pb, 0x24), GLD_U32(pb, 0xc), GLD_U32(pb, 0x10),
+            GLD_U32(pb, 0x14), GLD_U32(pb, 0x28));
+    if (!owner || !sid || !w || !h || w > QGPU_MAX_SURF_DIM || h > QGPU_MAX_SURF_DIM ||
+        (GLD_U32(pb, 0x24) & 15) != 4) {
+        gl_note("pbuffer refuse: champs CGL invalides\n");
+        return 10005;                   /* kCGLBadDrawable */
+    }
+    kr = IOConnectGetService(owner, &service);
+    if (kr != KERN_SUCCESS) {
+        gl_note("pbuffer refuse: IOConnectGetService owner %x kr %x\n", owner, kr);
+        return 10005;
+    }
+    result = IOObjectIsEqualTo(service, PB.service);
+    gl_note("pbuffer service: owner-service %x attendu %x equal %ld\n",
+            service, PB.service, result);
+    IOObjectRelease(service);
+    if (!result)
+        return 10005;
+    kr = IOConnectMethodScalarIScalarO(owner, 16, 2, 1,
+                (UInt32)POMPPC_SURFACE_MAKE_RGBA8, (UInt32)0, &made);
+    gl_note("pbuffer MAKE: kr %x result %lu\n", kr, (unsigned long)made);
+    if (kr != KERN_SUCCESS || made != 1)
+        return 10005;
+    pthread_mutex_lock(&G.mu);
+    PB.made = 1;                       /* MAKE réussi : alias possible, même détaché */
+    pthread_mutex_unlock(&G.mu);
+    memset(&info, 0, sizeof(info));
+    kr = PB.write(owner, &info, sizeof(info));
+    gl_note("pbuffer WriteLock: kr %x addr %lx stride %lu %lux%lu format %lx flags %lx\n",
+            kr, (unsigned long)info.address[0], (unsigned long)info.rowBytes,
+            (unsigned long)info.width, (unsigned long)info.height,
+            (unsigned long)info.pixelFormat, (unsigned long)info.flags);
+    if (kr != KERN_SUCCESS)
+        return 10005;
+    if (!info.address[0] || info.width != w || info.height != h ||
+        info.pixelFormat != 4 || info.rowBytes < w * 4 || (info.rowBytes & 3)) {
+        gl_note("pbuffer refuse: informations WriteLock incompatibles\n");
+        PB.write_end(owner);
+        return 10005;
+    }
+    pthread_mutex_lock(&G.mu);
+    p = find_ctx(ctx);
+    if (!p) {
+        gl_note("pbuffer refuse: contexte absent\n");
+        pthread_mutex_unlock(&G.mu);
+        PB.write_end(owner);
+        return 10004;
+    }
+    drain_all();
+    desc[0] = w; desc[1] = h; desc[2] = info.rowBytes; desc[3] = info.address[0];
+    db = GLD_U8(ctx, 0xe1);
+    GLD_U8(ctx, 0xe1) = 0;
+    pthread_mutex_unlock(&G.mu);
+    result = pomppc_call_real(GLD_AttachDrawable, (long)ctx, 53, (long)desc, 0, 0, 0, 0, 0);
+    pthread_mutex_lock(&G.mu);
+    GLD_U8(ctx, 0xe1) = db;
+    p = find_ctx(ctx);
+    if (p && result >= 0 && result <= 3) {
+        p->pb_owner = owner;
+        p->pb_sid = sid;
+        p->hid = 0;                    /* le backing doit recevoir les relectures */
+        GLD_U32(ctx, CTX_COLOR_BITS) = 32;
+        GLD_U32(ctx, CTX_ROWPIX) = info.rowBytes / 4;
+    } else
+        PB.write_end(owner);
+    pthread_mutex_unlock(&G.mu);
+    gl_note("pbuffer attach sid %lx owner %x %lux%lu -> %ld\n", sid, owner, w, h, result);
     return result;
 }
 
@@ -20841,6 +21209,7 @@ void pomppc_context_destroyed(void *ctx)
 {
     PCtx **pp, *p;
     unsigned long *c;
+    pomppc_before_buffers_change(ctx);
     pthread_mutex_lock(&G.mu);
     /* Finding 2 (relecture du 29/09) : close_run/close_raw ci-dessous écrivent
        dans le flux — pas pendant l'attente d'un autre fil (F9). En tête, avant
@@ -20938,6 +21307,18 @@ void pomppc_context_destroyed(void *ctx)
 /* Avant que le drawable change : ce que l'hôte a dessiné va dans l'ancien tampon. */
 void pomppc_before_buffers_change(void *ctx)
 {
+    PCtx *p;
+    pthread_mutex_lock(&G.mu);
+    p = find_ctx(ctx);
+    if (p && p->pb_owner) {
+        sync_to_sw_locked(p, 1);
+        PB.write_end(p->pb_owner);
+        p->pb_owner = 0;
+        p->pb_sid = 0;
+        pthread_mutex_unlock(&G.mu);
+        return;
+    }
+    pthread_mutex_unlock(&G.mu);
     sync_to_sw(ctx, 1);
 }
 
@@ -21075,8 +21456,11 @@ void pomppc_drawable_attached(void *ctx, long kind, long result)
 #define RI_TEXMEM      0x34     /* kCGLRPTextureMemory */
 #define RI_FULLSCREEN  0x2
 #define RI_ACCELERATED 0x100
-#define RI_WINDOW      0x2000
-#define RI_OURS        (RI_ACCELERATED | RI_FULLSCREEN | RI_WINDOW)
+/* [C] OpenGL Tiger attr90 0x936f3c98 OR0x2000 ; Describe90/91
+ * 0x936f6668 extrait le bit13. Ce n'est PAS Window (attr80, bit0).
+ * Le kext ancien ne peut pas conserver de backing pbuffer : ne pas annoncer. */
+#define RI_PBUFFER     0x2000
+#define RI_OURS        (RI_ACCELERATED | RI_FULLSCREEN | (pb_available() ? RI_PBUFFER : 0))
 #define RI_VRAM_BYTES  (64UL * 1024UL * 1024UL)
 #define PF_NEXT        0x00
 #define PF_ID          0x04
@@ -21184,7 +21568,7 @@ void pomppc_patch_renderer_info(unsigned char *info)
 /* Copie traduite pour le GLDriver d'Apple ; 0 si la liste est trop longue. */
 int pomppc_translate_attribs(const long *a, long *out, int max)
 {
-    int i, n = 0, rgba = 0, kind = 0, ws = 0, aux = 0;
+    int i, n = 0, rgba = 0, kind = 0, ws = 0, aux = 0, pbuffer = 0;
     for (i = 0; a[i]; i++) {
         if (n + 5 > max)
             return 0;
@@ -21196,6 +21580,10 @@ int pomppc_translate_attribs(const long *a, long *out, int max)
             ws = 1;
         if (a[i] == 7)
             aux = 1;
+        if (a[i] == 90 && pomppc_accel_enabled() && pb_available()) {
+            pbuffer = 1;
+            continue;                  /* Apple reçoit un drawable mémoire53 */
+        }
         if (a[i] == CGL_ACCELERATED_ATTR ||
             a[i] == CGL_FULLSCREEN_ATTR ||
             a[i] == CGL_NORECOVERY_ATTR)
@@ -21221,7 +21609,7 @@ int pomppc_translate_attribs(const long *a, long *out, int max)
        format sans tampon auxiliaire (+0x22 == 0), que le GLDriver logiciel
        met à 4 par défaut (gldInitPixelFormat) : 7 0. On les ajoute ici, au
        WindowServer seulement. */
-    if (ws) {
+    if (ws || pbuffer) {
         if (!rgba)
             out[n++] = 4;
         if (!kind)
@@ -21252,11 +21640,31 @@ void pomppc_unpatch_pixel_format(void *pf)
     }
 }
 
-void pomppc_patch_pixel_list(void *pf)
+void pomppc_patch_pixel_list(void *pf, const long *attrs)
 {
     int n = 0;
-    for (; pf && n < 256; pf = (void *)GLD_U32(pf, PF_NEXT), n++)
+    unsigned long mask = QA.display_mask;
+    /* [C] GLDriver Tiger, gldChoosePixelFormat 0x4664..0x4674 : l'attribut
+       84 restreint le masque. Employer le masque réel fourni à notre plugin,
+       pas glsAllDisplayMask du moteur logiciel privé (nul dans la sonde CI).
+       Aucun appel CoreGraphics : ce code tourne aussi dans le WindowServer. */
+    if (attrs) {
+        int i;
+        for (i = 0; i < 256 && attrs[i]; i++) {
+            long attr = attrs[i];
+            if (attr_has_value(attr)) {
+                if (++i >= 256) { mask = 0; break; }
+                if (attr == 84)
+                    mask &= (unsigned long)attrs[i];
+            }
+        }
+    }
+    for (; pf && n < 256; pf = (void *)GLD_U32(pf, PF_NEXT), n++) {
         pomppc_patch_pixel_format(pf);
+        if (pomppc_accel_enabled() &&
+            (GLD_U32(pf, PF_ID) & 0xff00) == POMPPC_PLUGIN_ID)
+            GLD_U32(pf, POMPPC_PF_DISPLAY_MASK) = mask;
+    }
 }
 
 void pomppc_unpatch_pixel_list(void *pf)
@@ -21367,6 +21775,10 @@ static void caps_probe(unsigned char *cfg)
 static void caps_extensions(unsigned char *cfg)
 {
     unsigned long w0 = 0, w1 = 0;
+    /* [C] GLEngine, table d'extensions, docs/re/version-extensions.md §4.
+     * L'ancien kext ne publie pas la propriété : aucune annonce pbuffer. */
+    if (pb_available())
+        w1 |= 1UL << (50 - 32);         /* GL_APPLE_pixel_buffer */
     /* 02/11 : GL_MAX_VIEWPORT_DIMS (cfg+0x0c, +0x10 ; 2048 chez Apple). GLEngine y
        borne glViewport : sous Quartz Extreme, le bureau en 2560x1080 sortait
        comprimé dans 2048 pixels de large (docs/quartz-extreme.md, journal du
@@ -21490,10 +21902,14 @@ static void caps_extensions(unsigned char *cfg)
        d'IMAGE (GL_MAX_TEXTURE_IMAGE_UNITS, cfg+0xb6, abaissé à 8 par
        gldCreateContext) : DarkPlaces lie sa carte de lumière en 9. Les unités
        du pipeline fixe (cfg+0xb4) et les coordonnées (cfg+0xba) restent à 8. */
-    if (G.glsl) {
+    if (G.glsl)
         w0 |= 1UL << 16;                /* GL_ARB_fragment_shader */
-        GLD_U16(cfg, 0xb6) = IMG_UNITS;
-    }
+    /* [C] GLEngine cfg+0xb6 : unités d'image, +0xba : coordonnées.
+       [A] Tiger Core Image blur, PC 05/12 : texture[8] et texture[9],
+       coordonnées 0..5. La nouvelle capacité garde les anciens hôtes à 8
+       samplers ARB même s'ils savent déjà GLSL à 16 unités d'image. */
+    if (G.img_units > G.units)
+        GLD_U16(cfg, 0xb6) = (unsigned short)G.img_units;
     GLD_U32(cfg, 0x124) |= w0;
     GLD_U32(cfg, 0x128) |= w1;
 }
@@ -21511,6 +21927,24 @@ void pomppc_patch_caps(void *cfg)
     caps_extensions((unsigned char *)cfg);
 }
 
+/* [C] Core Image Tiger _accel_load_screen_info 0x94375ad4..0x94375b24 :
+ * après un ID inconnu, strncmp(GL_RENDERER, renderer_names) reconnaît ce
+ * préfixe comme classe5, score200, ID interne CI0x22400. Cette classe garde
+ * les formats dérivés des extensions réelles, sans le flag spécial ATI.
+ * L'ID public GLI/CGL reste propre au plugin : aucun conflit de routage.
+ * POMPPC_GL_CI_COMPAT=0 conserve le nom natif pour comparer la sélection. */
+static int ci_compat_ready(void)
+{
+    static int enabled = -1;
+    if (enabled < 0) {
+        const char *e = getenv("POMPPC_GL_CI_COMPAT");
+        enabled = !(e && e[0] == '0');
+    }
+    return enabled && G.state > 0 && G.prog && G.arb16 && G.surftex &&
+           (G.q.caps & QGPU_CAP_GL) && (G.q.caps & QGPU_CAP_PROG_GETINFO) &&
+           pb_available();
+}
+
 const char *pomppc_override_string(long name, const char *apple)
 {
     static char renderer[64];
@@ -21520,6 +21954,8 @@ const char *pomppc_override_string(long name, const char *apple)
     case 0x1f00:
         return "POMPPC";
     case 0x1f01:
+        if (ci_compat_ready())
+            return "NVIDIA GeForce 6800 (POMPPC qgpu compatibility)";
         if (!renderer[0])
             snprintf(renderer, sizeof(renderer), "POMPPC qgpu (%s host GPU)",
                      (G.q.caps & QGPU_CAP_GL) ? "OpenGL" : "software");

@@ -268,4 +268,17 @@
 #define POMPPC_SUB_QUEUE        0x20000000UL
 #define POMPPC_SUB_FLAGS        (POMPPC_SUB_ASYNC | POMPPC_SUB_PEEK | POMPPC_SUB_QUEUE)
 
+/* Extension du Control IOAccelSurface, sans changer l'ABI du transport.
+   Disponible seulement si le nub publie POMPPCRGBAPBuffers = OSNumber32(1).
+   arg = 0 ; résultat = 1 sur succès, sinon IOReturn d'erreur.
+   MAKE : backing privé 8888, dimensions de la forme (origine 0,0), propriétaire
+   de (tâche, sid). LOOKUP : alias de lecture du même (tâche, sid), jamais de
+   création implicite ; NotReady si le propriétaire n'existe plus.
+   Lock rend adresse privée, stride largeur*4, dimensions et format 8888.
+   Un alias déjà acquis conserve sa génération après resize/close propriétaire.
+   Un close propriétaire retire aussitôt la possibilité de nouveaux alias. */
+#define POMPPC_SURFACE_MAKE_RGBA8   0x50420001UL
+#define POMPPC_SURFACE_LOOKUP_RGBA8 0x50420002UL
+#define POMPPC_RGBA_PBUFFERS_KEY    "POMPPCRGBAPBuffers"
+
 #endif /* QGPU_ABI_H */

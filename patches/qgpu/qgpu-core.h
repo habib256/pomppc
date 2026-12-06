@@ -232,7 +232,7 @@ typedef struct QgpuProgram {
        (« texture[u], 2D » : bits QGPU_FPS_*), lues au PROG_STRING. Une unité
        échantillonnée sans texture liée doit rendre la texture 0 (noir), pas
        ce qu'un dessin précédent y a laissé (carrosserie de Colin McRae). */
-    uint8_t   fp_samples[QGPU_MAX_UNITS];
+    uint8_t   fp_samples[QGPU_MAX_IMAGE_UNITS];
     QgpuGlsl *glsl;                /* v21 : cible QGPU_PT_GLSL, sinon NULL */
     void     *priv;                /* propriété du backend */
     uint32_t  mem;                 /* 29/09 : octets comptés (QgpuCore.mem_*) */
@@ -409,6 +409,10 @@ typedef struct QgpuBackend {
        QGPU_ST_BACKEND. Les paramètres (env du contexte, local du programme)
        sont poussés par le backend au dessin, d'après les drapeaux dirty. */
     bool (*prog_string)(QgpuCore *c, QgpuProgram *p);
+    /* PROG_GETINFO : pname validé par le cœur, programme compilé ; ne doit
+       pas changer les liaisons ni les paramètres du programme. */
+    bool (*prog_getinfo)(QgpuCore *c, QgpuProgram *p, uint32_t pname,
+                         uint32_t *value);
     void (*prog_destroy)(QgpuCore *c, QgpuProgram *p);
     /* v21 : glsl_link compile et lie p->glsl (textes validés par le cœur) ;
        false = refus de l'hôte (le cœur marque le programme cassé), le journal

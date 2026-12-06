@@ -5,29 +5,54 @@ Le statut « Core Image : géré » dans Informations Système n'est pas une pre
 de calcul des filtres sur le GPU. Les animations iTunes et leurs craquements
 audio font aussi partie des essais demandés pendant ce chantier.
 
+## État de l’implémentation
+
+[A] PC, 05/12, plugin `20261205-coreimage-r2` : calcul GPU automatique par les
+API publiques CGL **et Quartz**, avec l’identité de compatibilité NVIDIA
+demandée par l’utilisateur. Programmes ARB natifs, seize images/huit
+coordonnées, pbuffers RGBA8 avec conservation et import comme textures.
+Aucun framework système modifié ; aucune option privée injectée.
+Le chemin accéléré requiert Quartz Extreme et les capacités annoncées par
+le backend GL ; sans elles, le nom reste POMPPC et Tiger garde sa sélection logicielle.
+La parité M4 reste à éprouver avant installation sur cet hôte.
+
 ## Banc et sources
 
 `guest/gltest/citest.m` utilise les API du **SDK 10.4u**, compilées avec gcc-4.0
 dans Tiger 10.4.11 (8S165). Il dessine un motif opaque asymétrique en ARGB8,
-puis applique identité, `CIColorInvert`, `CISepiaTone` ou `CIGaussianBlur`.
-Deux destinations : bitmap Quartz avec `kCIContextUseSoftwareRenderer=YES`,
-ou contexte CGL hors écran. Les sorties PPM ont le même ordre de lignes ;
+puis applique identité, `CIColorInvert`, `CISepiaTone`, `CIGaussianBlur` ou
+`CISourceOverCompositing` (source prémultipliée à alpha variable sur fond
+opaque). Trois modes : bitmap Quartz logiciel explicite (`cpu`), contexte
+CGL (`gl`) et bitmap Quartz à sélection automatique (`quartz`). Les sorties PPM ont le même ordre de lignes ;
 aucun retournement automatique n'est autorisé dans le comparateur.
 
 ```sh
 set -e
 tools/guest/jobs/stage.sh coreimage /tmp/ci
+printf '1\n' > /tmp/ci/screen-mask
 DEVDISK=disks/tiger-dev.raw python3 tools/guest/devloop.py run /tmp/ci --timeout 1200
 cat bench/devloop/last/out/status.csv
-for scene in identity invert sepia blur; do
-    python3 tools/gl/cicmp.py "bench/devloop/last/out/cpu-$scene.ppm" \
-        "bench/devloop/last/out/gl-$scene.ppm"
+for mode in gl quartz; do
+    for scene in identity invert sepia blur composite; do
+        tolerance=1
+        case "$scene" in identity|invert) tolerance=0 ;; esac
+        python3 tools/gl/cicmp.py "bench/devloop/last/out/cpu-$scene.ppm" \
+            "bench/devloop/last/out/$mode-$scene.ppm" --max-diff "$tolerance"
+    done
 done
+```
+
+Les sondes de pbuffers et de mappings se relancent séparément :
+
+```sh
+tools/guest/jobs/stage.sh coreimage-pbuffers /tmp/ci-pbuffers
+DEVDISK=disks/tiger-dev.raw python3 tools/guest/devloop.py run /tmp/ci-pbuffers --timeout 300
+cat bench/devloop/last/out/status.csv
 ```
 
 La VM de développement doit être démarrée en bureau et son relais GUI actif.
 Le job ne remplace pas le plugin installé. Son succès indique seulement que
-les appels ont abouti et produit des fichiers : **comparer les quatre images**
+les appels ont abouti et produit des fichiers : **comparer les cinq images dans les deux modes accélérés**
 et lire les traces du plugin pour qualifier le moteur réellement employé.
 Le comparateur rend un échec au moindre octet différent par défaut, et un
 statut distinct pour un fichier invalide ou absent. `status.csv` conserve
@@ -178,17 +203,146 @@ Les vidages et captures sont conservés ; aucune nouvelle partie n'est
 nécessaire pour cette preuve. La VM quotidienne reste démarrée sur son
 processus QEMU existant, qui conserve les anciennes bibliothèques en mémoire.
 
+## Deuxième séance du 05/12 : statistiques et surfaces intermédiaires
+
+[A] Après redémarrage du PC, le rejeu de `coreimage-0512-apres` passe sur les
+cinq jeux, y compris CMR. Le module et les bibliothèques NVIDIA sont tous
+deux en 595.112.07. Cela clôt le rejeu interrompu, pas une mesure de vitesse.
+
+Le protocole ajoute `QGPU_CAP_PROG_GETINFO` et `PROG_GETINFO` : un compteur
+u32 BE du programme ARB compilé par le backend, sans écriture sur erreur.
+Le plugin compile dès la première requête, avant tout dessin. La scène
+`arbinfo` vérifie les comptes, leur stabilité et le remplacement ALU → TEX,
+puis les pixels rouge et vert. [A] Elle passe dans Tiger ; le banc natif
+passe sur le GPU NVIDIA et contrôle aussi les refus et les bornes.
+
+[A] `bench/coreimage-proginfo-0512/stats` : avec les options diagnostiques
+`required_speed=0` et `pixelFormat=NULL`, identité et inversion sont exactes
+au CPU ; sépia diffère au plus de 1 par composante. Le flou ne dessine rien.
+Les sources réellement capturées (`trace-null/dump`) utilisent **texture[8]
+et texture[9]**, avec les coordonnées 0..5 : ce n'est pas un défaut lexical.
+L'extension `QGPU_CAP_ARB16` porte ces unités d'image par les clés déjà
+utilisées pour GLSL, sans augmenter les huit coordonnées. [A] Le banc natif
+NVIDIA vérifie les images 9/15 et la désactivation/changement de cible,
+y compris avec GLSL désactivé. La recette invitée est décrite plus bas.
+
+[C] Le masque GLI est `pixelFormat+0x30`, mais CGL force le masque public à
+zéro pour le format hors écran, même avec un écran demandé. Le plugin
+publie désormais le masque réel reçu de GLEngine, restreint par la demande.
+La sonde `CITEST_SCREEN_MASK=1` choisit un format accéléré lié à l'écran,
+puis une destination bitmap via `CGLSetOffScreen`. [A] Dans `context/`,
+masque 1 avant/après création, renderer POMPPC accéléré et VRAM 64 Mio ;
+identité/inversion/sépia franchissent les barrières précédentes sans
+`pixelFormat=NULL`. Le flou reste bloqué par ses surfaces intermédiaires.
+
+[C] Deux refus de pbuffer établis : GLDriver rejette l'attribut de choix 90 ;
+`glsAssignDrawable` de libGLSystem rejette l'attachement 90 par 10010
+(`0x980db0c0..0x980db0d8`). SHA-256 de libGLSystem :
+`e38381a96b9c993e343048bd5e6b12e4f3dc1be01c4a306182bdf599afe4cc6b`.
+Le bit public 0x2000, auparavant nommé RI_WINDOW dans le plugin, est en
+réalité le bit PBuffer (le bit fenêtre est 1). Sans Quartz Extreme,
+le kext refuse de plus le client de surface IOKit avant l'attachement.
+La sonde `pbuffertest.c` contrôle les retours API et les pixels A → B → A,
+puis la lecture des deux pbuffers comme textures. Son mode diagnostique
+`PBTEST_DIAG_NO_PBUFFER_ATTR=1` omet l'attribut 90, sans prétendre prouver
+la sélection publique.
+
+[C] Sélection automatique : score POMPPC inconnu 0 ; seuil CGL 15, seuil
+Quartz automatique 75. L'option publique logiciel explicitement fausse
+abaisse le seuil à 5. Aucun de ces réglages ne reconnaît POMPPC. Les essais
+avec `required_speed=0` ne prouvent donc toujours pas l'activation dans les
+applications système.
+
+L'étude [Identité du renderer Core Image](../re/coreimage-renderer.md) décrit
+la table interne et l'alias de compatibilité demandé par l'utilisateur :
+`NVIDIA GeForce 6800 (POMPPC qgpu compatibility)`. Le nom change seulement
+si les capacités nécessaires sont présentes ; l'identifiant de routage
+GLI/CGL reste POMPPC. `POMPPC_GL_CI_COMPAT=0` permet le témoin sans alias.
+La recette automatique sans `required_speed` est décrite plus bas.
+
+[A] Première recette avec alias, `bench/coreimage-proginfo-0512/alias` :
+`arbtex9` passe, y compris sampler 9 avec coordonnée 0 interpolée et changement
+de liaison. Sans option privée, CGL identité/inversion sont exactes et sépia
+reste à écart maximal 1. Le flou et Quartz restent faux à cette étape :
+attachement pbuffer refusé, donc ne pas confondre retours API à zéro et rendu.
+
+[A] `surfaces/` : la sonde IOKit `pbuffersurfacetest.c` passe les mappings
+réels, initialisation à zéro, alias en lecture seule, isolation entre tâches,
+refus d'un double propriétaire, générations après resize, fermeture et
+réutilisation du SID, bornes et quota de 64 entrées puis récupération.
+[A] `pbuffer-diagnostic/` localise le refus à `IOConnectGetService` :
+`kIOReturnUnsupported`. [B] XNU Tiger 792.13.8 `IOUserClient.cpp`,
+`IOUserClient::getService` retourne NULL par défaut ; le RPC refuse alors
+la requête. Le client surface surcharge désormais cette méthode et renvoie
+son fournisseur accélérateur. Le contrôle invité après redémarrage passe
+dans `surfaces-service/` et `validation-service/`.
+
+## Recette finale des filtres sur le PC
+
+[A] `bench/coreimage-proginfo-0512/border/`, sans `required_speed`, sans
+`pixelFormat=NULL`, format écran public puis destination bitmap :
+
+| Scène | Écart maximal CPU/CGL | CPU/Quartz | Écart moyen CGL (sur 255) |
+| --- | ---: | ---: | ---: |
+| identité | 0 | 0 | 0 |
+| inversion | 0 | 0 | 0 |
+| sépia | 1 | 1 | 0,05382 |
+| flou gaussien rayon 3 | 1 | 1 | 0,01210 |
+| source-over, alpha variable | 1 | 0 | 0,02035 |
+
+[A] Les sources ARB compilées et les dessins du plugin attestent le calcul
+GPU. Le flou émet 13 dessins CGL / 11 Quartz, sans rejet de texture ; les
+écarts résiduels restent d’un niveau sur 255. Le témoin `aliasoff/` conserve
+les capacités mais désactive seulement le nom NVIDIA : zéro programme ARB
+compilé, inversion calculée sur CPU puis affichée par CGL ; zéro dessin GPU
+pour Quartz. Le statut « Core Image : Supported » seul ne suffirait pas.
+
+[A] Les pbuffers publics passent `pbuffer-alpha/` et `border/` : sélection,
+A → B → A, import comme textures, détachement, destruction/recréation avec
+une autre taille et conservation de B ; **RGBA exacts**, alpha 0/64/128/255.
+`surfaces-service/` ajoute le contrôle du service IOKit réel aux tests de
+mappings et de durée de vie. Le défaut d’attachement est donc corrigé.
+
+[A] Le défaut de bordure est reproduit dans `validation-service/` : flou
+max 76, moyenne 1,656, intérieur juste. Transmettre `TP_BORDER` des textures
+pbuffer comme pour une texture ordinaire ramène le maximum à 1. Core Image
+encode un biais dans ses intermédiaires RGBA8 ; la bordure noire implicite
+ne représentait pas la valeur demandée. Orientation prouvée par les motifs
+asymétriques, sans correction dans le comparateur.
+
+## Régression détectée et correction du chemin CGS
+
+[A] Première matrice `coreimage-0512-complet` : quatre jeux fenêtre verts,
+CMR plein écran juste et zéro repli, mais 154,0 ms/image contre 81,7 auparavant
+(donc rouge au seuil 105). Les dessins et sommets par échange restent
+comparables : 3,07/1 928 contre 3,17/2 003. Les recherches pbuffer ajoutaient
+CreateSurface/Control/DestroySurface aux textures CGS ordinaires.
+Le processus du banc a reçu SIGTERM au redémarrage final : mesures reconstituées
+avec la fenêtre 24 256..24 856 du journal, rejeu des captures conservées ;
+aucun seuil changé (`reprise-cmr.txt`).
+
+La révision r2 ne recherche aucun pbuffer avant un MAKE réussi dans ce
+processus, et évite ces recherches pour une source connue non-pbuffer.
+Le témoin est conservé après détachement pour ne pas perdre l'import de
+ses pixels. [A] `bench/coreimage-proginfo-0512/fastpath/`, 06/12 : les dix
+comparaisons de filtres gardent **exactement les mêmes écarts**, les tests
+RGBA des pbuffers et leur recréation passent. [A] `coreimage-0612-r2/cmr-pe` :
+83,2 ms/image, image juste et zéro repli ; la régression est corrigée. Cet
+écart au témoin 81,7 ne prouve pas une différence de vitesse. Le verdict est
+sauvegardé avant le redémarrage, effectué séparément juste après la cellule.
+
 ## Suite et fermeture
 
-- Limite rectangle corrigée et éprouvée ; poursuivre les statistiques natives
-  des programmes ARB pour franchir le prochain obstacle du chemin accéléré.
-- Établir le contrat des pbuffers et formats intermédiaires effectivement
-  demandés, puis étendre le protocole si nécessaire. Ne pas annoncer les
-  pixels float sur la seule foi de la prise en charge du GPU hôte.
-- Résoudre la sélection du renderer inconnu sans masquer une lacune de
-  capacité ; éprouver aussi le contexte Quartz automatique et Dashboard.
+- [A] Recette finale `bench/matrice/coreimage-0612-r2` : mb/zen/d3/ut en fenêtre,
+  CMR en plein écran, **cinq verts**, images justes et zéro repli mesuré.
+  Quotidienne et précompilés alignés sur r2 ; Tiger remis au bureau dans ImGuiDock.
+  Aucun gain de vitesse revendiqué par cette recette de non-régression.
+- M4 : reconstruire QEMU, installer kext/plugin et redémarrer, reprendre les
+  sondes publiques, les cinq comparaisons et la matrice. Aucune preuve M4
+  produite sur le PC.
+- Observer les effets Dashboard et les applications usuelles ; les sondes
+  prouvent les chemins publics CGL/Quartz, pas chaque application.
+- Formats flottants : non annoncés et non implémentés par ce lot. Le contrat
+  pbuffer est RGBA8 ; ne pas étendre l’annonce sans tests correspondants.
 - Son iTunes : correction éprouvée sur le prototype et le binaire intégré ;
   porter la validation sur le M4.
-- Fermeture Core Image : filtres simples et multipasses justes, programmes
-  réellement exécutés sur qgpu, applications système et matrice sans
-  régression, puis mêmes preuves sur le M4.

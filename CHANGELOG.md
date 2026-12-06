@@ -9,6 +9,25 @@ de commit et dans `docs/`.
 
 ## Depuis la 0.4.2 (non publié)
 
+**Core Image accéléré sur le PC (05–06/12).**
+
+Le plugin `20261205-coreimage-r2` permet à Tiger de choisir qgpu automatiquement
+avec l’identité de compatibilité `NVIDIA GeForce 6800 (POMPPC qgpu compatibility)`.
+L’identifiant interne POMPPC et les capacités réelles restent inchangés.
+Statistiques natives des programmes ARB, seize unités d’image et huit coordonnées,
+pbuffers RGBA8 conservés et utilisables comme textures ; couleur de bordure transmise.
+Aucun framework système modifié ni option privée imposée aux applications.
+
+Preuves PC : cinq scènes par les API publiques CGL et Quartz, sans forçage,
+identité/inversion exactes, sépia/flou/composition à au plus un niveau sur 255
+contre le CPU ; programmes exécutés sur qgpu. Pbuffers : RGBA exacts, alpha
+0/64/128/255, détachement/recréation, mappings privés, protections et quotas.
+Le contrôle des jeux a aussi éliminé les recherches IOKit inutiles sur leurs
+textures CGS : CMR retrouve 83,2 ms/image (témoin 81,7, régression intermédiaire 154).
+363 tests hôte réussis, zéro échec, sept ignorés ; matrice finale des cinq jeux verte,
+zéro repli. Quotidienne et précompilés alignés sur r2. Parité M4 et observation des
+applications système restantes. [Détails](docs/chantiers/coreimage.md).
+
 **Craquements iTunes corrigés sur le PC (05/12).** Screamer avance désormais le DMA au rythme du
 temps virtuel et de la fréquence audio, avec un timer de service de 1 ms, indépendamment des demandes
 par blocs du backend. Anneau 8192 et réglages PulseAudio inchangés. Avant : coupures de PCM lues

@@ -6,6 +6,7 @@
 
 #include <IOKit/IOLib.h>
 #include <IOKit/IOMessage.h>
+#include <IOKit/IOBufferMemoryDescriptor.h>
 #include <IOKit/IOPlatformExpert.h>
 #include <libkern/OSByteOrder.h>
 #include <libkern/OSAtomic.h>
@@ -388,6 +389,7 @@ void POMPPCGPU::publishAccelerator(void)
         }
     }
     if (fQE) {
+        fAccel->setProperty(POMPPC_RGBA_PBUFFERS_KEY, 1ULL, 32);
         fAccel->setProperty("AccelCaps", 1ULL, 32);
         GPULog("accelerator: AccelCaps = 1 (Quartz Extreme %s)\n",
                getProperty("POMPPCQuartzExtreme") == kOSBooleanTrue ? "demandé" : "recommandé par l'hôte");
@@ -1903,11 +1905,97 @@ IOLock * POMPPCAccelerator::lock(void)
 
 void POMPPCAccelerator::free(void)
 {
+    for (unsigned i = 0; i < kPBufferSlots; i++) {
+        if (fPBuffers[i].memory) fPBuffers[i].memory->release();
+    }
     if (fLock) {
         IOLockFree(fLock);
         fLock = 0;
     }
     super::free();
+}
+
+/* Registre des générations privées. Une entrée n'est réutilisée qu'après
+   le dernier client : les alias d'un ancien format gardent leurs pages.
+   Le quota inclut ces générations retirées, pas seulement les propriétaires. */
+IOReturn POMPPCAccelerator::publishPBuffer(void * owner, task_t task, UInt32 sid,
+                                           IOMemoryDescriptor * memory,
+                                           UInt32 w, UInt32 h, int * slot)
+{
+    IOLock * l = lock();
+    int empty = -1, old = -1;
+    if (!l || !memory) return kIOReturnNoMemory;
+    IOLockLock(l);
+    for (unsigned i = 0; i < kPBufferSlots; i++) {
+        PBuffer * p = &fPBuffers[i];
+        if (!p->memory && empty < 0) empty = (int)i;
+        if (p->owner && p->task == task && p->sid == sid) {
+            if (p->owner != owner) {
+                IOLockUnlock(l);
+                return kIOReturnExclusiveAccess;
+            }
+            old = (int)i;
+        }
+    }
+    const UInt32 quota = 128UL * 1024 * 1024;
+    IOByteCount bytes = memory->getLength();
+    if (empty < 0 || bytes > quota || fPBufferBytes > quota - bytes) {
+        IOLockUnlock(l);
+        return kIOReturnNoResources;
+    }
+    PBuffer * p = &fPBuffers[empty];
+    p->owner = owner; p->task = task; p->sid = sid;
+    p->refs = 1; p->width = w; p->height = h;
+    p->memory = memory; memory->retain();
+    fPBufferBytes += (UInt32)bytes;
+    if (old >= 0) fPBuffers[old].owner = 0;
+    *slot = empty;
+    IOLockUnlock(l);
+    return kIOReturnSuccess;
+}
+
+IOReturn POMPPCAccelerator::lookupPBuffer(task_t task, UInt32 sid,
+                                          IOMemoryDescriptor ** memory,
+                                          UInt32 * w, UInt32 * h, int * slot)
+{
+    IOLock * l = lock();
+    if (!l) return kIOReturnNoMemory;
+    IOLockLock(l);
+    for (unsigned i = 0; i < kPBufferSlots; i++) {
+        PBuffer * p = &fPBuffers[i];
+        if (p->owner && p->task == task && p->sid == sid) {
+            if (p->refs == 0xffffffffUL) {
+                IOLockUnlock(l);
+                return kIOReturnNoResources;
+            }
+            p->refs++;
+            p->memory->retain();
+            *memory = p->memory; *w = p->width; *h = p->height; *slot = (int)i;
+            IOLockUnlock(l);
+            return kIOReturnSuccess;
+        }
+    }
+    IOLockUnlock(l);
+    return kIOReturnNotReady;
+}
+
+void POMPPCAccelerator::releasePBuffer(void * owner, int slot)
+{
+    IOLock * l = lock();
+    IOMemoryDescriptor * dead = 0;
+    if (!l || slot < 0 || slot >= kPBufferSlots) return;
+    IOLockLock(l);
+    PBuffer * p = &fPBuffers[slot];
+    if (p->memory && p->refs) {
+        if (p->owner == owner) p->owner = 0;
+        if (!--p->refs) {
+            dead = p->memory;
+            fPBufferBytes -= (UInt32)dead->getLength();
+            bzero(p, sizeof(*p));
+        }
+    }
+    IOLockUnlock(l);
+    if (dead) dead->release();
 }
 
 IOReturn POMPPCAccelerator::flushSurface(UInt32 sid, IOFramebuffer * fb,
@@ -2329,6 +2417,9 @@ bool POMPPCSurfaceClient::initWithFramebuffer(task_t owningTask, IOFramebuffer *
         return false;
     }
     fTask = owningTask;
+    fPBSlot = -1;
+    fSurfaceLock = IOLockAlloc();
+    if (!fSurfaceLock) return false;
     fFB = fb;
     fFB->retain();
     vram = pomppcScreenMemory(fFB);
@@ -2341,6 +2432,11 @@ bool POMPPCSurfaceClient::initWithFramebuffer(task_t owningTask, IOFramebuffer *
 
 void POMPPCSurfaceClient::free(void)
 {
+    dropPBuffer();
+    if (fSurfaceLock) {
+        IOLockFree(fSurfaceLock);
+        fSurfaceLock = 0;
+    }
     if (fMap) {
         fMap->release();
         fMap = 0;
@@ -2352,15 +2448,79 @@ void POMPPCSurfaceClient::free(void)
     super::free();
 }
 
+/* [B] Apple xnu-792.13.8, iokit/Kernel/IOUserClient.cpp : getService() par
+   défaut rend NULL ; is_io_connect_get_service le traduit en Unsupported.
+   Rendre le fournisseur permet au plugin de vérifier le nub de ce port.
+   Le RPC retient lui-même le service avant de le rendre à l'appelant. */
+IOService * POMPPCSurfaceClient::getService(void)
+{
+    return getProvider();
+}
+
 IOReturn POMPPCSurfaceClient::clientClose(void)
 {
+    IOLockLock(fSurfaceLock);
+    fClosed = true;
+    dropPBuffer();
     POMPPCAccelerator * accel = OSDynamicCast(POMPPCAccelerator, getProvider());
-    if (accel) {
-        accel->dropSurfaceShape(this);
-    }
+    if (accel) accel->dropSurfaceShape(this);
+    IOLockUnlock(fSurfaceLock);
     GPULog("surface %ld fermée (mode %lx, %d,%d %dx%d)\n", (long) fID,
            (unsigned long) fMode, fBounds.x, fBounds.y, fBounds.w, fBounds.h);
     terminate();
+    return kIOReturnSuccess;
+}
+
+void POMPPCSurfaceClient::dropPBuffer(void)
+{
+    if (fPBMap) { fPBMap->release(); fPBMap = 0; }
+    if (fPBAccel) {
+        fPBAccel->releasePBuffer(this, fPBSlot);
+        fPBAccel->release(); fPBAccel = 0;
+    }
+    if (fPBMemory) { fPBMemory->release(); fPBMemory = 0; }
+    fPBSlot = -1; fPBWidth = fPBHeight = 0; fPBOwner = false;
+}
+
+/* [C] OpenGL Tiger 10.4.11, CGLSetPBuffer 0x936f84b0 : surface 8888
+   au même mode 0x24 que les fenêtres. Seul Control explicite du plugin
+   distingue cette mémoire du scanout ; les options Shape 0x81 ne suffisent pas. */
+IOReturn POMPPCSurfaceClient::makePBuffer(const IOAccelBounds * bounds)
+{
+    POMPPCAccelerator * accel = OSDynamicCast(POMPPCAccelerator, getProvider());
+    IOBufferMemoryDescriptor * memory;
+    IOMemoryMap * map;
+    IOReturn rc;
+    int slot;
+    UInt32 w = bounds->w, h = bounds->h, bytes;
+    if (!accel || fClosed) return kIOReturnNotReady;
+    if ((fMode & kIOAccelSurfaceModeColorDepthBits) != kIOAccelSurfaceModeColorDepth8888 ||
+        bounds->x || bounds->y || !w || !h || w > 4096 || h > 4096) {
+        return kIOReturnBadArgument;
+    }
+    if (fPBOnly && !fPBOwner) return kIOReturnNotPermitted;
+    if (fPBOwner && fPBWidth == w && fPBHeight == h) return kIOReturnSuccess;
+    bytes = (w * h * 4 + 4095) & ~4095UL;
+    /* [B] SDK 10.4u, IOBufferMemoryDescriptor.h : KernelUserShared pour
+       le partage noyau/client, Pageable évite de câbler ces images CPU.
+       Pages entières initialisées avant mapping : aucun octet voisin exposé. */
+    memory = IOBufferMemoryDescriptor::withOptions(kIODirectionInOut | kIOMemoryKernelUserShared |
+                                                   kIOMemoryPageable,
+                                                   bytes, 4096);
+    if (!memory) return kIOReturnNoMemory;
+    if (!memory->getBytesNoCopy()) { memory->release(); return kIOReturnNoMemory; }
+    bzero(memory->getBytesNoCopy(), bytes);
+    map = memory->map(fTask, 0, kIOMapAnywhere);
+    if (!map) { memory->release(); return kIOReturnNoMemory; }
+    rc = accel->publishPBuffer(this, fTask, fID, memory, w, h, &slot);
+    if (rc != kIOReturnSuccess) {
+        map->release(); memory->release(); return rc;
+    }
+    dropPBuffer();
+    fPBMemory = memory; fPBMap = map;
+    fPBAccel = accel; accel->retain(); fPBSlot = slot;
+    fPBWidth = w; fPBHeight = h; fPBOnly = fPBOwner = true;
+    accel->dropSurfaceShape(this);
     return kIOReturnSuccess;
 }
 
@@ -2420,16 +2580,37 @@ IOReturn POMPPCSurfaceClient::sLock(UInt32 options, IOAccelSurfaceInformation * 
 
 IOReturn POMPPCSurfaceClient::sLock0(IOAccelSurfaceInformation * info, IOByteCount * size)
 {
+    IOLockLock(fSurfaceLock);
+    if (fClosed || !info || !size || *size < sizeof(*info)) {
+        IOLockUnlock(fSurfaceLock);
+        return kIOReturnBadArgument;
+    }
+    if (fPBOnly) {
+        if (!fPBMemory || !fPBMap) {
+            IOLockUnlock(fSurfaceLock);
+            return kIOReturnNotReady;
+        }
+        bzero(info, sizeof(*info));
+        info->address[0] = (vm_address_t) fPBMap->getVirtualAddress();
+        info->rowBytes = fPBWidth * 4;
+        info->width = fPBWidth; info->height = fPBHeight;
+        info->pixelFormat = kIOAccelSurfaceModeColorDepth8888;
+        *size = sizeof(*info);
+        IOLockUnlock(fSurfaceLock);
+        return kIOReturnSuccess;
+    }
     IODisplayModeID    mode;
     IOIndex            depth;
     IOPixelInformation pix;
 
     if (!fMap || *size < sizeof(*info)) {
+        IOLockUnlock(fSurfaceLock);
         return kIOReturnBadArgument;
     }
     bzero(&pix, sizeof(pix));
     if (fFB->getCurrentDisplayMode(&mode, &depth) != kIOReturnSuccess ||
         fFB->getPixelInformation(mode, depth, kIOFBSystemAperture, &pix) != kIOReturnSuccess) {
+        IOLockUnlock(fSurfaceLock);
         return kIOReturnNotReady;
     }
     bzero(info, sizeof(*info));
@@ -2441,6 +2622,7 @@ IOReturn POMPPCSurfaceClient::sLock0(IOAccelSurfaceInformation * info, IOByteCou
     info->height      = fBounds.h;
     info->pixelFormat = fMode & kIOAccelSurfaceModeColorDepthBits;
     *size = sizeof(*info);
+    IOLockUnlock(fSurfaceLock);
     return kIOReturnSuccess;
 }
 
@@ -2468,8 +2650,14 @@ IOReturn POMPPCSurfaceClient::sRead(IOAccelSurfaceReadData * in, void * out,
 
 IOReturn POMPPCSurfaceClient::sSetIDMode(UInt32 id, UInt32 mode)
 {
-    fID = id;
-    fMode = mode;
+    IOLockLock(fSurfaceLock);
+    if (fClosed) { IOLockUnlock(fSurfaceLock); return kIOReturnNotReady; }
+    if (fID != id || fMode != mode) {
+        dropPBuffer();
+        fPBOnly = false;
+    }
+    fID = id; fMode = mode;
+    IOLockUnlock(fSurfaceLock);
     GPULog("surface %ld créée, mode %lx\n", (long) id, (unsigned long) mode);
     return kIOReturnSuccess;
 }
@@ -2477,8 +2665,16 @@ IOReturn POMPPCSurfaceClient::sSetIDMode(UInt32 id, UInt32 mode)
 IOReturn POMPPCSurfaceClient::shape(IOAccelDeviceRegion * rgn, IOByteCount size)
 {
     if (!rgn || size < sizeof(IOAccelDeviceRegion) ||
-        size < IOACCEL_SIZEOF_DEVICE_REGION(rgn)) {
+        rgn->num_rects > (size - sizeof(IOAccelDeviceRegion)) / sizeof(IOAccelBounds)) {
         return kIOReturnBadArgument;
+    }
+    IOLockLock(fSurfaceLock);
+    if (fClosed) { IOLockUnlock(fSurfaceLock); return kIOReturnNotReady; }
+    if (fPBOnly) {
+        IOReturn rc = fPBOwner ? makePBuffer(&rgn->bounds) : kIOReturnNotPermitted;
+        if (rc == kIOReturnSuccess) fBounds = rgn->bounds;
+        IOLockUnlock(fSurfaceLock);
+        return rc;
     }
     fBounds = rgn->bounds;
     fNRects = rgn->num_rects < POMPPC_MAX_RECTS ? rgn->num_rects : POMPPC_MAX_RECTS;
@@ -2490,6 +2686,7 @@ IOReturn POMPPCSurfaceClient::shape(IOAccelDeviceRegion * rgn, IOByteCount size)
             accel->setSurfaceShape(this, fID, fFB, &fBounds, fRects, fNRects);
         }
     }
+    IOLockUnlock(fSurfaceLock);
     return kIOReturnSuccess;
 }
 
@@ -2522,18 +2719,56 @@ IOReturn POMPPCSurfaceClient::sSetScale(UInt32 options, void * scaling, IOByteCo
    présentée dans sa région visible (POMPPCAccelerator::flushSurface). */
 IOReturn POMPPCSurfaceClient::sFlush(UInt32 fbMask, UInt32 options)
 {
+    IOLockLock(fSurfaceLock);
+    if (fPBOnly || fClosed) { IOLockUnlock(fSurfaceLock); return kIOReturnSuccess; }
     POMPPCAccelerator * accel = OSDynamicCast(POMPPCAccelerator, getProvider());
     if (accel && fID > 1) {
         accel->flushSurface(fID, fFB, &fBounds, fRects, fNRects);
     }
+    IOLockUnlock(fSurfaceLock);
     return kIOReturnSuccess;
 }
 
 IOReturn POMPPCSurfaceClient::sControl(UInt32 selector, UInt32 arg, UInt32 * result)
 {
-    /* vu le 29/10 : le WindowServer appelle Control(1, 1) sur les surfaces
-       des jeux ; y répondre ne change rien au rendu */
-    return kIOReturnUnsupported;
+    if (selector != POMPPC_SURFACE_MAKE_RGBA8 && selector != POMPPC_SURFACE_LOOKUP_RGBA8)
+        return kIOReturnUnsupported;
+    if (!result || arg) return kIOReturnBadArgument;
+    *result = 0;
+    IOLockLock(fSurfaceLock);
+    IOReturn rc = kIOReturnNotReady;
+    POMPPCAccelerator * accel = OSDynamicCast(POMPPCAccelerator, getProvider());
+    if (!fClosed && accel) {
+        if (selector == POMPPC_SURFACE_MAKE_RGBA8) {
+            rc = makePBuffer(&fBounds);
+        } else if (fPBOwner) {
+            rc = kIOReturnNotPermitted;
+        } else if ((fMode & kIOAccelSurfaceModeColorDepthBits) != kIOAccelSurfaceModeColorDepth8888) {
+            rc = kIOReturnBadArgument;
+        } else {
+            IOMemoryDescriptor * memory = 0;
+            UInt32 w = 0, h = 0;
+            int slot = -1;
+            /* Un échec LOOKUP ne doit jamais rendre le scanout au Lock suivant. */
+            fPBOnly = true;
+            dropPBuffer();
+            rc = accel->lookupPBuffer(fTask, fID, &memory, &w, &h, &slot);
+            if (rc == kIOReturnSuccess) {
+                IOMemoryMap * map = memory->map(fTask, 0, kIOMapAnywhere | kIOMapReadOnly);
+                if (!map) {
+                    accel->releasePBuffer(this, slot);
+                    memory->release(); rc = kIOReturnNoMemory;
+                } else {
+                    fPBMemory = memory; fPBMap = map;
+                    fPBAccel = accel; accel->retain(); fPBSlot = slot;
+                    fPBWidth = w; fPBHeight = h;
+                }
+            }
+        }
+    }
+    if (rc == kIOReturnSuccess) *result = 1;
+    IOLockUnlock(fSurfaceLock);
+    return rc;
 }
 
 #undef super

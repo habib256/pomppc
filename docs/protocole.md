@@ -426,6 +426,8 @@ l'en-tête. Les commentaires et contrats détaillés restent dans les sources.
 | `QGPU_CAP_TEX_READBACK_ROWS` | `0x00100000` |
 | `QGPU_CAP_TEX_PRESENT` | `0x00200000` |
 | `QGPU_CAP_QE_DEFAULT` | `0x00400000` |
+| `QGPU_CAP_PROG_GETINFO` | `0x00800000` |
+| `QGPU_CAP_ARB16` | `0x01000000` |
 | `QGPU_REG_CLIENT_ERRORS_BASE` | `0xC8` |
 | `QGPU_REG_CLIENT_ERRORS(i)` | `(QGPU_REG_CLIENT_ERRORS_BASE + 4 * (i))` |
 | `QGPU_CLIENT_SLOT_BYTES(shmem, n)` | `(((shmem) / (n)) & ~0xFFFUL)` |
@@ -523,6 +525,7 @@ l'en-tête. Les commentaires et contrats détaillés restent dans les sources.
 | `QGPU_OP_PROG_BIND` | `0x0073` |
 | `QGPU_OP_PROG_ENV` | `0x0074` |
 | `QGPU_OP_PROG_LOCAL` | `0x0075` |
+| `QGPU_OP_PROG_GETINFO` | `0x007C` |
 | `QGPU_OP_GLSL_SOURCE` | `0x0076` |
 | `QGPU_OP_GLSL_ATTRIB` | `0x0077` |
 | `QGPU_OP_GLSL_UNIFORM` | `0x0078` |
@@ -576,6 +579,7 @@ l'en-tête. Les commentaires et contrats détaillés restent dans les sources.
 | `QGPU_LEN_PROG` | `2` |
 | `QGPU_LEN_PROG_BIND` | `3` |
 | `QGPU_LEN_PROG_PARAMS` | `5` |
+| `QGPU_LEN_PROG_GETINFO` | `4` |
 | `QGPU_LEN_GLSL_SOURCE` | `5` |
 | `QGPU_LEN_GLSL_ATTRIB` | `5` |
 | `QGPU_LEN_GLSL_UNIFORM` | `7` |

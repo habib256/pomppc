@@ -47,6 +47,10 @@
  * (P2), texdelmid (P10), vbocolor (P13), rawprim (S2), offset (H4), forkdraw
  * (P8). Les deux dernières (arbfp, arbvp) sont celles du protocole v16 :
  * programmes ARB et attributs génériques (Colin McRae).
+ * arbinfo : comptes natifs ARB avant tout dessin, puis remplacement du
+ * programme (ALU → texture), relecture et pixels après la requête.
+ * arbtex9 : même chemin, sampler ARB 9 et coordonnées 0 ; changement de
+ * liaison de l'unité 9, texture différente en unité 0 (Core Image blur).
  *
  * rect rectfp : textures rectangle, pipeline fixe (et copie d'écran) et
  * programme de fragments (27/09, Colin McRae).
@@ -3717,6 +3721,130 @@ int main(int argc, char **argv)
         int r = scene_glsl(scene);
         if (r)
             return r;
+    } else if (!strcmp(scene, "arbinfo") || !strcmp(scene, "arbtex9")) {
+        typedef void (*gen_f)(GLsizei, GLuint *);
+        typedef void (*bind_f)(GLenum, GLuint);
+        typedef void (*str_f)(GLenum, GLenum, GLsizei, const GLvoid *);
+        typedef void (*info_f)(GLenum, GLenum, GLint *);
+        typedef void (*del_f)(GLsizei, const GLuint *);
+        typedef void (*active_f)(GLenum);
+        gen_f gen = (gen_f)gl_sym("glGenProgramsARB", "glGenProgramsARB");
+        bind_f bind = (bind_f)gl_sym("glBindProgramARB", "glBindProgramARB");
+        str_f str = (str_f)gl_sym("glProgramStringARB", "glProgramStringARB");
+        info_f info = (info_f)gl_sym("glGetProgramivARB", "glGetProgramivARB");
+        del_f del = (del_f)gl_sym("glDeleteProgramsARB", "glDeleteProgramsARB");
+        active_f active = (active_f)gl_sym("glActiveTextureARB", "glActiveTexture");
+        static const char vp[] = "!!ARBvp1.0\nMOV result.position, vertex.position;\nEND\n";
+        static const char fp[] = "!!ARBfp1.0\nMOV result.color, {1,0,0,1};\nEND\n";
+        static const char texfp[] = "!!ARBfp1.0\nTEX result.color, fragment.texcoord[0], texture[0], 2D;\nEND\n";
+        static const char texfp9[] = "!!ARBfp1.0\nTEX result.color, fragment.texcoord[0], texture[9], 2D;\nEND\n";
+        static const GLenum targets[] = { 0x8620, 0x8804 };
+        static const GLenum names[] = { 0x88a2, 0x88a6, 0x88aa, 0x88ae };
+        static const GLubyte green[] = { 0, 255, 0, 255 };
+        static const GLubyte green_red[] = { 0, 255, 0, 255, 255, 0, 0, 255 };
+        static const GLubyte blue[] = { 0, 0, 255, 255 };
+        GLuint prog[2], tex1, decoy = 0;
+        GLint n, again, tex_before, tex_after, under;
+        GLenum err;
+        int t, k;
+        int high = !strcmp(scene, "arbtex9");
+        const char *textext = high ? texfp9 : texfp;
+        if (!gen || !bind || !str || !info || !del || (high && !active)) {
+            printf("FAIL entrées de requête ARB absentes\n");
+            return 4;
+        }
+        glMatrixMode(GL_PROJECTION); glLoadIdentity(); glOrtho(0, W, 0, H, -1, 1);
+        glMatrixMode(GL_MODELVIEW); glLoadIdentity();
+        if (high) {
+            GLint images = 0, coords = 0;
+            glGetIntegerv(0x8872, &images); /* GL_MAX_TEXTURE_IMAGE_UNITS_ARB */
+            glGetIntegerv(0x8871, &coords); /* GL_MAX_TEXTURE_COORDS_ARB */
+            printf("  ARB16 limites images=%ld coordonnées=%ld\n", (long)images, (long)coords);
+            if (glGetError() || images < 16 || coords != 8) {
+                printf("FAIL limites ARB16 (16 images, 8 coordonnées)\n"); failures++;
+            }
+        }
+        gen(2, prog);
+        for (t = 0; t < 2; ++t) {
+            const char *text = t ? fp : vp;
+            bind(targets[t], prog[t]);
+            str(targets[t], 0x8875, (GLsizei)strlen(text), text);
+            for (k = 0; k < 4; ++k) {
+                n = again = -1;
+                info(targets[t], names[k], &n);
+                info(targets[t], names[k], &again);
+                err = glGetError();
+                printf("  ARB info avant dessin cible=%04x nom=%04x valeur=%ld répétée=%ld erreur=%x\n",
+                       targets[t], names[k], (long)n, (long)again, (unsigned)err);
+                if (err || n < 0 || n != again || (!k && n == 0)) {
+                    printf("FAIL compte natif absent ou instable\n"); failures++;
+                }
+            }
+            under = -1;
+            info(targets[t], 0x88b6, &under);
+            if (glGetError() || under != 1) {
+                printf("FAIL programme simple hors limites natives : %ld\n", (long)under);
+                failures++;
+            }
+        }
+        tex_before = -1;
+        info(0x8804, 0x8809, &tex_before);
+        glEnable(0x8804);
+        glClearColor(0, 0, 1, 1); glClear(GL_COLOR_BUFFER_BIT);
+        glBegin(GL_TRIANGLES);
+        glVertex2f(4,4); glVertex2f(60,4); glVertex2f(4,60);
+        glEnd(); glFinish();
+        check("(a) FP interrogé avant dessin : rouge", 16, 47, 0xFF0000);
+        /* Même objet et nouvelle source : les comptes doivent être ceux du
+           nouveau compilé, même sans dessin entre ProgramString et Get. */
+        str(0x8804, 0x8875, (GLsizei)strlen(textext), textext);
+        tex_after = -1;
+        info(0x8804, 0x8809, &tex_after);
+        err = glGetError();
+        printf("  ARB remplacement : TEX natif %ld → %ld, erreur=%x\n",
+               (long)tex_before, (long)tex_after, (unsigned)err);
+        if (err || tex_before != 0 || tex_after <= 0) {
+            printf("FAIL statistiques de la source remplacée\n"); failures++;
+        }
+        if (high) {
+            active(GL_TEXTURE0_ARB);
+            glGenTextures(1, &decoy); glBindTexture(GL_TEXTURE_2D, decoy);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, blue);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            active(GL_TEXTURE0_ARB + 9);
+        }
+        glGenTextures(1, &tex1); glBindTexture(GL_TEXTURE_2D, tex1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, high ? 2 : 1, 1, 0, GL_RGBA,
+                     GL_UNSIGNED_BYTE, high ? green_red : green);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        if (high) active(GL_TEXTURE0_ARB);
+        glTexCoord2f(0.5f, 0.5f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glBegin(GL_TRIANGLES);
+        if (high) glTexCoord2f(0, 0);
+        glVertex2f(4,4);
+        if (high) glTexCoord2f(1, 0);
+        glVertex2f(60,4);
+        if (high) glTexCoord2f(0, 1);
+        glVertex2f(4,60);
+        glEnd(); glFinish();
+        check("(b) FP remplacé et interrogé : texture verte", 16, 47, 0x00FF00);
+        if (high) {
+            check("(b) sampler 9, coordonnée 0 interpolée : rouge", 44, 47, 0xFF0000);
+            active(GL_TEXTURE0_ARB + 9); glBindTexture(GL_TEXTURE_2D, decoy);
+            active(GL_TEXTURE0_ARB);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glBegin(GL_TRIANGLES);
+            glVertex2f(4,4); glVertex2f(60,4); glVertex2f(4,60);
+            glEnd(); glFinish();
+            check("(c) liaison sampler 9 changée : texture bleue", 16, 47, 0x0000FF);
+        }
+        glDisable(0x8804); bind(0x8804, 0); bind(0x8620, 0);
+        del(2, prog); glDeleteTextures(1, &tex1);
+        if (decoy) glDeleteTextures(1, &decoy);
+        if (glGetError()) { printf("FAIL erreur GL finale arbinfo\n"); failures++; }
     } else if (!strcmp(scene, "arbvp") || !strcmp(scene, "arbfp")) {
         /* v16 : programmes ARB de sommets (arbvp) et de fragments (arbfp),
            ce que Colin McRae emploie pour toute sa course. Triangle (4,4)

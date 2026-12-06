@@ -5300,6 +5300,220 @@ static void run_v17(QgpuCore *c, uint8_t *shmem)
     CHECK(st == QGPU_ST_BAD_ARG, "v17 (c) bit de format 30 refusé (st %u)", st);
 }
 
+/* Transport contrôlé même sans contexte GL ; le même banc exerce ensuite
+   les vrais programmes du backend GL s'il démarre. */
+static bool info_test_compile(QgpuCore *c, QgpuProgram *p)
+{
+    (void)c;
+    return strstr(p->text, "FROB") == NULL;
+}
+static bool info_test_get(QgpuCore *c, QgpuProgram *p, uint32_t pname, uint32_t *value)
+{
+    (void)c; (void)p; (void)pname;
+    *value = 0x01020304;
+    return true;
+}
+static uint32_t info_test_query(QgpuCore *c, uint8_t *shmem,
+                                uint32_t id, uint32_t pname, uint32_t off)
+{
+    Emit e = { shmem, CMD_OFF, CMD_OFF };
+    emit(&e, QGPU_CMD_HDR(QGPU_OP_PROG_GETINFO, QGPU_LEN_PROG_GETINFO));
+    emit(&e, id); emit(&e, pname); emit(&e, off);
+    return qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+}
+static void run_prog_getinfo(QgpuCore *c, uint8_t *shmem)
+{
+    const QgpuBackend *original = c->be;
+    QgpuBackend mock = *original;
+    uint32_t caps = c->caps, arena = ARENA_OFF, st, i;
+    bool real = (caps & QGPU_CAP_PROG_GETINFO) != 0;
+    Emit e = { shmem, CMD_OFF, CMD_OFF };
+    static const uint32_t common[] = {0x88a2, 0x88a6, 0x88aa, 0x88ae, 0x88b6};
+    static const char vp[] = "!!ARBvp1.0\nMOV result.position, vertex.position;\nEND\n";
+    static const char fp[] = "!!ARBfp1.0\nMOV result.color, fragment.color;\nEND\n";
+    printf("-- PROG_GETINFO : %s --\n", real ? "statistiques GL réelles" : "transport simulé");
+    qgpu_core_reset(c);
+    st = info_test_query(c, shmem, 1, 0x88a2, RB_OFF);
+    CHECK(st == QGPU_ST_NO_CTX, "PROG_GETINFO sans contexte (%u)", st);
+    e.off = CMD_OFF;
+    emit(&e, QGPU_CMD_HDR(QGPU_OP_CTX_CREATE, QGPU_LEN_CTX)); emit(&e, 0);
+    emit(&e, QGPU_CMD_HDR(QGPU_OP_CTX_BIND, QGPU_LEN_CTX)); emit(&e, 0);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_OK, "PROG_GETINFO contexte (%u)", st);
+    c->caps &= ~QGPU_CAP_PROG_GETINFO;
+    qgpu_st32(shmem + RB_OFF, 0xaabbccdd);
+    st = info_test_query(c, shmem, 1, 0x88a2, RB_OFF);
+    CHECK(st == QGPU_ST_BACKEND && qgpu_ld32(shmem + RB_OFF) == 0xaabbccdd,
+          "PROG_GETINFO sans capacité : sortie intacte (%u)", st);
+    if (!real) {
+        mock.prog_string = info_test_compile;
+        mock.prog_getinfo = info_test_get;
+        c->be = &mock;
+    }
+    c->caps = caps | QGPU_CAP_PROGRAMS | QGPU_CAP_PROG_GETINFO;
+    e.off = CMD_OFF;
+    prog_create(&e, 1, QGPU_PT_VERTEX);
+    prog_create(&e, 2, QGPU_PT_FRAGMENT);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_OK, "PROG_GETINFO objets (%u)", st);
+    st = info_test_query(c, shmem, 1, 0x88a2, RB_OFF);
+    CHECK(st == QGPU_ST_BAD_ARG, "PROG_GETINFO avant compilation (%u)", st);
+    e.off = CMD_OFF;
+    prog_string(&e, shmem, &arena, 1, vp);
+    prog_string(&e, shmem, &arena, 2, fp);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_OK, "PROG_GETINFO compilation avant tout dessin (%u)", st);
+    for (i = 0; i < sizeof(common) / sizeof(common[0]); ++i) {
+        unsigned id;
+        for (id = 1; id <= 2; ++id) {
+            qgpu_st32(shmem + RB_OFF, 0xaabbccdd);
+            st = info_test_query(c, shmem, id, common[i], RB_OFF);
+            CHECK(st == QGPU_ST_OK && qgpu_ld32(shmem + RB_OFF) != 0xaabbccdd &&
+                  (!real || i != 0 || qgpu_ld32(shmem + RB_OFF) > 0) &&
+                  (!real || i != 4 || qgpu_ld32(shmem + RB_OFF) == 1) &&
+                  (real || (shmem[RB_OFF] == 1 && shmem[RB_OFF + 1] == 2 &&
+                            shmem[RB_OFF + 2] == 3 && shmem[RB_OFF + 3] == 4)),
+                  "PROG_GETINFO %u pname %x = %u (%u), BE", id, common[i],
+                  qgpu_ld32(shmem + RB_OFF), st);
+        }
+    }
+    for (i = 0x8808; i <= 0x880a; ++i) {
+        st = info_test_query(c, shmem, 2, i, RB_OFF);
+        CHECK(st == QGPU_ST_OK, "PROG_GETINFO FP %x (%u)", i, st);
+        st = info_test_query(c, shmem, 1, i, RB_OFF);
+        CHECK(st == QGPU_ST_BAD_ARG, "PROG_GETINFO FP %x refusé pour VP (%u)", i, st);
+    }
+    st = info_test_query(c, shmem, 1, 0x88b2, RB_OFF);
+    CHECK(st == QGPU_ST_OK, "PROG_GETINFO VP address registers (%u)", st);
+    st = info_test_query(c, shmem, 2, 0x88b2, RB_OFF);
+    CHECK(st == QGPU_ST_BAD_ARG, "PROG_GETINFO address registers refusé pour FP (%u)", st);
+    qgpu_st32(shmem + RB_OFF, 0xaabbccdd);
+    st = info_test_query(c, shmem, 1, 0x88a3, RB_OFF);
+    CHECK(st == QGPU_ST_BAD_ARG && qgpu_ld32(shmem + RB_OFF) == 0xaabbccdd,
+          "PROG_GETINFO limite non admise, sortie intacte (%u)", st);
+    st = info_test_query(c, shmem, QGPU_MAX_PROG, 0x88a2, RB_OFF);
+    CHECK(st == QGPU_ST_BAD_ARG, "PROG_GETINFO id hors table (%u)", st);
+    st = info_test_query(c, shmem, 3, 0x88a2, RB_OFF);
+    CHECK(st == QGPU_ST_BAD_ARG, "PROG_GETINFO id absent (%u)", st);
+    st = info_test_query(c, shmem, 1, 0x88a2, RB_OFF + 1);
+    CHECK(st == QGPU_ST_OOB, "PROG_GETINFO offset non aligné (%u)", st);
+    st = info_test_query(c, shmem, 1, 0x88a2, SHMEM_SIZE);
+    CHECK(st == QGPU_ST_OOB, "PROG_GETINFO offset hors fenêtre (%u)", st);
+    st = info_test_query(c, shmem, 1, 0x88a2, 0xfffffffc);
+    CHECK(st == QGPU_ST_OOB, "PROG_GETINFO offset débordant (%u)", st);
+    st = info_test_query(c, shmem, 1, 0x88a2, SHMEM_SIZE - 4);
+    CHECK(st == QGPU_ST_OK, "PROG_GETINFO dernier mot de BAR0 (%u)", st);
+    CHECK(c->cur_prg->bound[QGPU_PROG_VP] == -1 &&
+          c->cur_prg->bound[QGPU_PROG_FP] == -1,
+          "PROG_GETINFO ne lie pas les objets invités");
+    e.off = CMD_OFF;
+    prog_string(&e, shmem, &arena, 1, "!!ARBvp1.0\nFROB result.position, vertex.position;\nEND\n");
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_BAD_ARG, "PROG_GETINFO texte refusé (%u)", st);
+    qgpu_st32(shmem + RB_OFF, 0xaabbccdd);
+    st = info_test_query(c, shmem, 1, 0x88a2, RB_OFF);
+    CHECK(st == QGPU_ST_BAD_ARG && qgpu_ld32(shmem + RB_OFF) == 0xaabbccdd,
+          "PROG_GETINFO ne rend pas les anciennes statistiques après refus (%u)", st);
+    e.off = CMD_OFF;
+    prog_string(&e, shmem, &arena, 1, vp);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_OK && info_test_query(c, shmem, 1, 0x88a2, RB_OFF) == QGPU_ST_OK,
+          "PROG_GETINFO nouveau texte valide rétablit les statistiques (%u)", st);
+    qgpu_core_reset(c);
+    c->be = original;
+    c->caps = caps;
+}
+
+static void run_arb16(QgpuCore *c, uint8_t *shmem)
+{
+    static const char fp[] = "!!ARBfp1.0\nTEMP a, b;\nTEX a, {0.5, 0.5, 0, 1}, texture[9], 2D;\nTEX b, {0.5, 0.5, 0, 1}, texture[15], 2D;\nADD result.color, a, b;\nEND\n";
+    Emit e = {shmem, CMD_OFF, CMD_OFF}, v = {shmem, VTX_OFF, VTX_OFF};
+    uint32_t st, caps = c->caps, arena = ARENA_OFF;
+    float m[16];
+    if (!(caps & QGPU_CAP_ARB16)) return;
+    printf("-- ARB16 : images 9 et 15, coordonnées toujours 8 --\n");
+    qgpu_core_reset(c);
+    /* La capacité ARB16 suffit : ne pas dépendre de l'annonce de GLSL. */
+    c->caps &= ~QGPU_CAP_GLSL;
+    emit(&e, QGPU_CMD_HDR(QGPU_OP_CTX_CREATE, QGPU_LEN_CTX)); emit(&e, 0);
+    emit(&e, QGPU_CMD_HDR(QGPU_OP_CTX_BIND, QGPU_LEN_CTX)); emit(&e, 0);
+    emit(&e, QGPU_CMD_HDR(QGPU_OP_SURF_CREATE, QGPU_LEN_SURF_CREATE));
+    emit(&e, 1); emit(&e, W); emit(&e, H); emit(&e, QGPU_FMT_XRGB8888);
+    emit(&e, QGPU_CMD_HDR(QGPU_OP_SURF_BIND, QGPU_LEN_SURF)); emit(&e, 1);
+    mat_ortho_px(m); set_matrix(&e, QGPU_MTX_PROJECTION, m);
+    qgpu_st32(shmem + TEX_OFF, 0xffff0000);
+    qgpu_st32(shmem + TEX_OFF + 4, 0xff00ff00);
+    tex1x1(&e, 1, 0x1908, TEX_OFF);
+    tex1x1(&e, 2, 0x1908, TEX_OFF + 4);
+    state(&e, QGPU_SK_UNIT(9) + QGPU_SK_U_ENABLE, 1);
+    state(&e, QGPU_SK_UNIT(9) + QGPU_SK_U_BIND, 1);
+    state(&e, QGPU_SK_UNIT(15) + QGPU_SK_U_ENABLE, 1);
+    state(&e, QGPU_SK_UNIT(15) + QGPU_SK_U_BIND, 2);
+    prog_create(&e, 1, QGPU_PT_FRAGMENT);
+    prog_string(&e, shmem, &arena, 1, fp);
+    prog_bind(&e, QGPU_PT_FRAGMENT, 1);
+    state(&e, QGPU_SK_FRAGMENT_PROGRAM, 1);
+    rv2c(&v, 4, 4, 1, 1, 1, 1); rv2c(&v, 60, 4, 1, 1, 1, 1); rv2c(&v, 4, 60, 1, 1, 1, 1);
+    clear_cmd(&e, QGPU_CLEAR_COLOR, 0xff0000ff, 1);
+    draw_raw(&e, QGPU_PRIM_MODE_TRIANGLES, 3, VF_P2C, 3, QGPU_IDX_NONE, 0);
+    readback_cmd(&e, 1);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_OK && px(shmem, 8, 8) == 0xffff00 &&
+          c->cur_prg->prog[1].fp_samples[9] == QGPU_FPS_2D &&
+          c->cur_prg->prog[1].fp_samples[15] == QGPU_FPS_2D,
+          "ARB16 sans GLSL : images 9 rouge + 15 verte = jaune (%u, %06x)", st, px(shmem, 8, 8));
+    e.off = CMD_OFF;
+    state(&e, QGPU_SK_UNIT(9) + QGPU_SK_U_ENABLE, 0);
+    draw_raw(&e, QGPU_PRIM_MODE_TRIANGLES, 3, VF_P2C, 3, QGPU_IDX_NONE, 0);
+    readback_cmd(&e, 1);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_OK && px(shmem, 8, 8) == 0x00ff00,
+          "ARB16 image9 désactivée : aucune liaison périmée (%u, %06x)", st, px(shmem, 8, 8));
+    e.off = CMD_OFF;
+    state(&e, QGPU_SK_UNIT(9) + QGPU_SK_U_ENABLE, 1);
+    tcreate3(&e, 3, QGPU_TT_RECTANGLE);
+    { const uint32_t red = 0xffff0000;
+      timage_argb(&e, shmem, 3, QGPU_TT_RECTANGLE, 0, 1, 1, 1, &red, TEX_OFF + 8); }
+    state(&e, QGPU_SK_UNIT(9) + QGPU_SK_U_BIND, 3);
+    draw_raw(&e, QGPU_PRIM_MODE_TRIANGLES, 3, VF_P2C, 3, QGPU_IDX_NONE, 0);
+    readback_cmd(&e, 1);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_OK && px(shmem, 8, 8) == 0x00ff00,
+          "ARB16 image9 RECT au lieu de 2D : pas d'ancien rouge (%u, %06x)", st, px(shmem, 8, 8));
+    /* Coordonnée 0 interpolée sans image en 0 ni programme de sommets. */
+    e.off = CMD_OFF;
+    { const uint32_t colors[2] = {0xff00ff00, 0xffff0000};
+      static const char varying[] = "!!ARBfp1.0\nTEX result.color, fragment.texcoord[0], texture[9], 2D;\nEND\n";
+      tcreate3(&e, 4, QGPU_TT_2D);
+      timage_argb(&e, shmem, 4, QGPU_TT_2D, 0, 2, 1, 1, colors, TEX_OFF + 16);
+      tparam(&e, 4, QGPU_TP_MIN_FILTER, 0x2600);
+      tparam(&e, 4, QGPU_TP_MAG_FILTER, 0x2600);
+      state(&e, QGPU_SK_UNIT(9) + QGPU_SK_U_BIND, 4);
+      prog_string(&e, shmem, &arena, 1, varying);
+    }
+    v.off = VTX_OFF;
+    rv2c(&v, 4, 4, 1, 1, 1, 1);
+    emitf(&v, 0); emitf(&v, 0); emitf(&v, 0); emitf(&v, 1);
+    rv2c(&v, 60, 4, 1, 1, 1, 1);
+    emitf(&v, 1); emitf(&v, 0); emitf(&v, 0); emitf(&v, 1);
+    rv2c(&v, 4, 60, 1, 1, 1, 1);
+    emitf(&v, 0); emitf(&v, 1); emitf(&v, 0); emitf(&v, 1);
+    draw_raw(&e, QGPU_PRIM_MODE_TRIANGLES, 3, VF_P2C | QGPU_VF_TEX(0), 3, QGPU_IDX_NONE, 0);
+    readback_cmd(&e, 1);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_OK && px(shmem, 8, 8) == 0x00ff00 && px(shmem, 44, 8) == 0xff0000,
+          "ARB16 sampler9 coordonnée0 variable sans image0 (%u, %06x/%06x)",
+          st, px(shmem, 8, 8), px(shmem, 44, 8));
+    c->caps &= ~QGPU_CAP_ARB16;
+    e.off = CMD_OFF;
+    prog_string(&e, shmem, &arena, 1, fp);
+    st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
+    CHECK(st == QGPU_ST_BAD_ARG && c->cur_prg->prog[1].broken,
+          "ARB16 sans capacité : programme image9 refusé (%u)", st);
+    c->caps = caps;
+    qgpu_core_reset(c);
+}
+
 static void run_v16(QgpuCore *c, uint8_t *shmem)
 {
     static const char vp_env[] =
@@ -8296,8 +8510,10 @@ static void run_v21(QgpuCore *c, uint8_t *shmem)
         e.off = e.start = CMD_OFF;
         state(&e, QGPU_SK_UNIT(9) + QGPU_SK_U_BIND, 3);
         st = qgpu_core_execute(c, CMD_OFF, e.off - e.start);
-        CHECK(st == QGPU_ST_BACKEND && c->ctx[0].st.v[QGPU_SK_UNIT(9) + QGPU_SK_U_BIND] == 0,
-              "sans capacité : unité d'image 9 = BACKEND, rien d'écrit (st %u)", st);
+        CHECK((c->caps & QGPU_CAP_ARB16)
+              ? (st == QGPU_ST_OK && c->ctx[0].st.v[QGPU_SK_UNIT(9) + QGPU_SK_U_BIND] == 3)
+              : (st == QGPU_ST_BACKEND && c->ctx[0].st.v[QGPU_SK_UNIT(9) + QGPU_SK_U_BIND] == 0),
+              "sans GLSL : unité d'image 9 admise seulement avec ARB16 (st %u)", st);
         e.off = e.start = CMD_OFF;
         state(&e, QGPU_SK_UNIT(9) + QGPU_SK_U_ENABLE, 0);
         state(&e, QGPU_SK_UNIT(15) + QGPU_SK_U_ENV_MODE, 0x2100);
@@ -9451,6 +9667,8 @@ static void *run_backend_body(void *arg)
     run_v14(c, shmem);
     run_v15(c, shmem);
     run_v16(c, shmem);
+    run_prog_getinfo(c, shmem);
+    run_arb16(c, shmem);
     run_v17(c, shmem);
     run_gensizes(c, shmem);
     run_native(c, shmem);

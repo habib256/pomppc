@@ -729,7 +729,7 @@ static int prog_which(uint32_t target)
 static void prog_fp_samples(const char *t, uint32_t len, uint8_t *out)
 {
     uint32_t i;
-    memset(out, 0, QGPU_MAX_UNITS);
+    memset(out, 0, QGPU_MAX_IMAGE_UNITS);
     for (i = 0; i + 8 < len; i++) {
         uint32_t j, u = 0;
         int any = 0;
@@ -755,7 +755,7 @@ static void prog_fp_samples(const char *t, uint32_t len, uint8_t *out)
         while (j < len && (t[j] == ']' || t[j] == ' ' || t[j] == ',' || t[j] == '\t')) {
             j++;
         }
-        if (!any || u >= QGPU_MAX_UNITS) {
+        if (!any || u >= QGPU_MAX_IMAGE_UNITS) {
             continue;
         }
         if (j + 2 <= len && !memcmp(t + j, "1D", 2)) out[u] |= QGPU_FPS_1D;
@@ -2432,9 +2432,10 @@ static uint32_t raw_finish(QgpuCore *c, QgpuSurface *s, uint32_t mode, uint32_t 
     for (u = 0; u < QGPU_MAX_UNITS; u++) {
         tex[u] = fp_on ? unit_texture_bound(c, cs, u) : unit_texture(c, cs, u);
     }
-    /* v21 : unités d'image 8..15, seulement sous un programme GLSL */
+    /* Unités d'image 8..15 : GLSL, ou ARB16 sans coordonnées supplémentaires. */
     for (u = QGPU_MAX_UNITS; u < QGPU_MAX_IMAGE_UNITS; u++) {
-        tex[u] = glsl ? unit_texture(c, cs, u) : NULL;
+        tex[u] = (glsl || (fp_on && (c->caps & QGPU_CAP_ARB16)))
+                 ? unit_texture(c, cs, u) : NULL;
     }
     if (!c->be->draw_raw) {
         return QGPU_ST_BACKEND;
@@ -3081,9 +3082,10 @@ static uint32_t set_state_key(QgpuCore *c, uint32_t k, uint32_t val)
     if (k == QGPU_SK_GEN_SIZES && val && !(c->caps & QGPU_CAP_GEN_SIZES)) {
         return QGPU_ST_BACKEND;
     }
-    /* v21 : unités d'image 8..15 sans backend GLSL : 0 seulement (le mode
+    /* Unités d'image 8..15 sans GLSL ni ARB16 : 0 seulement (le mode
        d'environnement initial, GL_MODULATE, est accepté tel quel). */
-    if (k >= QGPU_SK_TEXTURE8 && k < QGPU_SK_COUNT && !(c->caps & QGPU_CAP_GLSL) &&
+    if (k >= QGPU_SK_TEXTURE8 && k < QGPU_SK_COUNT &&
+        !(c->caps & (QGPU_CAP_GLSL | QGPU_CAP_ARB16)) &&
         val != cur_state(c)->v[k] && val != 0) {
         return QGPU_ST_BACKEND;
     }
@@ -5009,6 +5011,15 @@ static uint32_t exec_one(QgpuCore *c, uint32_t op, const uint32_t *a,
         }
         p->compiled = false;
         p->local_dirty = true;             /* un nouvel objet hôte repart de zéro */
+        if (p->target == QGPU_PT_FRAGMENT && !(c->caps & QGPU_CAP_ARB16)) {
+            unsigned u;
+            for (u = QGPU_MAX_UNITS; u < QGPU_MAX_IMAGE_UNITS; u++) {
+                if (p->fp_samples[u]) {
+                    p->broken = true;
+                    return QGPU_ST_BAD_ARG;
+                }
+            }
+        }
         if (!c->be->prog_string(c, p)) {
             /* Refus du compilateur de l'hôte : BAD_ARG NON FATAL (cf.
                draw_op) et programme cassé jusqu'au prochain texte. */
@@ -5018,6 +5029,48 @@ static uint32_t exec_one(QgpuCore *c, uint32_t op, const uint32_t *a,
         }
         p->compiled = true;
         p->broken = false;
+        return QGPU_ST_OK;
+    }
+
+    case QGPU_OP_PROG_GETINFO: {
+        QgpuProgram *p;
+        uint32_t value;
+        WANT(QGPU_LEN_PROG_GETINFO);
+        if (c->cur_ctx < 0) {
+            return QGPU_ST_NO_CTX;
+        }
+        if (!(c->caps & QGPU_CAP_PROG_GETINFO) || !c->be->prog_getinfo) {
+            return QGPU_ST_BACKEND;
+        }
+        if (a[0] >= QGPU_MAX_PROG) {
+            return QGPU_ST_BAD_ARG;
+        }
+        p = &c->ctx[c->cur_ctx].prg.prog[a[0]];
+        if (!p->used || !p->compiled || p->broken || p->nomem ||
+            prog_which(p->target) < 0) {
+            return QGPU_ST_BAD_ARG;
+        }
+        /* [B] ARB_vertex_program rev. 46 / ARB_fragment_program rev. 28,
+           §6.1.12 : statistiques natives par objet, distinctes des limites. */
+        switch (a[1]) {
+        case 0x88a2: case 0x88a6: case 0x88aa: case 0x88ae: case 0x88b6:
+            break;
+        case 0x88b2:
+            if (p->target != QGPU_PT_VERTEX) return QGPU_ST_BAD_ARG;
+            break;
+        case 0x8808: case 0x8809: case 0x880a:
+            if (p->target != QGPU_PT_FRAGMENT) return QGPU_ST_BAD_ARG;
+            break;
+        default:
+            return QGPU_ST_BAD_ARG;
+        }
+        if (!in_shmem(c, a[2], 4)) {
+            return QGPU_ST_OOB;
+        }
+        if (!c->be->prog_getinfo(c, p, a[1], &value)) {
+            return QGPU_ST_BACKEND;
+        }
+        qgpu_st32(c->shmem + a[2], value);
         return QGPU_ST_OK;
     }
 
@@ -5517,6 +5570,7 @@ static bool known_op(uint32_t op)
     /* v16 */
     case QGPU_OP_PROG_CREATE: case QGPU_OP_PROG_STRING: case QGPU_OP_PROG_DESTROY:
     case QGPU_OP_PROG_BIND: case QGPU_OP_PROG_ENV: case QGPU_OP_PROG_LOCAL:
+    case QGPU_OP_PROG_GETINFO:
     /* v21 */
     case QGPU_OP_GLSL_SOURCE: case QGPU_OP_GLSL_ATTRIB: case QGPU_OP_GLSL_UNIFORM:
     case QGPU_OP_GLSL_LINK: case QGPU_OP_GLSL_UNIFORMS: case QGPU_OP_GLSL_INFO_LOG:

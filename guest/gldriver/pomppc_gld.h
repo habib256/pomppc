@@ -157,7 +157,9 @@ void pomppc_backend_parent_fork(void);
 void pomppc_backend_forget(void);
 void pomppc_patch_renderer_info(unsigned char *info);
 int  pomppc_translate_attribs(const long *attribs, long *out, int max);
-void pomppc_patch_pixel_list(void *head);
+/* [C] GLDriver Tiger, gldInitPixelFormat 0x41ac : masque d'écrans GLI. */
+#define POMPPC_PF_DISPLAY_MASK 0x30
+void pomppc_patch_pixel_list(void *head, const long *attribs);
 void pomppc_unpatch_pixel_list(void *head);
 void pomppc_patch_pixel_format(void *pf);
 void pomppc_unpatch_pixel_format(void *pf);
@@ -169,8 +171,9 @@ int  pomppc_ws_process(void);        /* 28/10 : ce processus est-il le WindowSer
 void pomppc_ws_region(void *ctx, const unsigned long *desc);
 long pomppc_qe_attach(void *ctx, const unsigned long *desc);   /* 29/10 : QE P2, -1 = pas pour nous */
 int  pomppc_qe_same(void *ctx, const unsigned long *desc);      /* 30/10 : même fenêtre cachée, rien à faire */
-void pomppc_set_glc(unsigned long services, unsigned long index, unsigned long flush,
+void pomppc_set_glc(unsigned long services, unsigned long display_mask, unsigned long flush,
                     unsigned long bind);  /* 29/10 : zone de la surface d'écran */
+long pomppc_attach_pbuffer(void *ctx, const void *pb);
 void pomppc_before_buffers_change(void *ctx);
 void pomppc_after_draw_buffer_change(void *ctx);
 void pomppc_texture_created(void *drvtex);

@@ -207,7 +207,8 @@
    QGPU_MAX_IMAGE_UNITS unités d'image, et qu'un programme d'essai se lie à
    l'init. Sans ce bit : ces opcodes, PROG_CREATE d'un QGPU_PT_GLSL et
    PROG_BIND de cette cible répondent QGPU_ST_BACKEND ; les clés des unités
-   8..15 n'acceptent que 0 (BACKEND sinon). L'invité n'émet rien de v21 sans
+   8..15 n'acceptent que 0 (BACKEND sinon), sauf avec QGPU_CAP_ARB16.
+   L'invité n'émet pas les opcodes GLSL sans
    version >= 21 ET ce bit. docs/protocole-v21-glsl.md. */
 #define QGPU_CAP_GLSL           0x00001000
 #define QGPU_CAP_COMBINE3       0x00002000  /* v22 : opérations ATI et sources ZERO/ONE */
@@ -304,6 +305,15 @@
    alors AccelCaps ; QE=1 / QE=0 à l'installation forcent. Bit du DEVICE, pas
    du cœur ; ajouté sans changer QGPU_PROTO_VERSION. */
 #define QGPU_CAP_QE_DEFAULT     0x00400000
+
+/* Statistiques natives des programmes ARB compilés par le backend actif.
+   Sans ce bit, PROG_GETINFO répond BACKEND. Ne promet pas Core Image. */
+#define QGPU_CAP_PROG_GETINFO   0x00800000
+/* Programmes ARB de fragments : 16 unités d'image, toujours 8 coordonnées.
+   Réutilise QGPU_SK_UNIT(8..15) et QGPU_SB_F_GLSL pour leurs clés d'état.
+   ENABLE signifie texture utilisable par le programme, comme en 0..7.
+   Annoncé après limite hôte >=16 et compilation d'une sonde texture[15]. */
+#define QGPU_CAP_ARB16          0x01000000
 #define QGPU_REG_CLIENT_ERRORS_BASE 0xC8  /* après QGPU_REG_LAYOUT (0x88..0xC4) */
 #define QGPU_REG_CLIENT_ERRORS(i)   (QGPU_REG_CLIENT_ERRORS_BASE + 4 * (i))
 /* Taille d'une tranche de BAR0 : la fenêtre partagée en `n` parts égales,
@@ -334,7 +344,8 @@
 /* v21 : unités d'IMAGE (échantillonneurs des programmes GLSL). Les unités
    0..QGPU_MAX_UNITS-1 sont complètes (coordonnées, matrices, environnement) ;
    les unités QGPU_MAX_UNITS..QGPU_MAX_IMAGE_UNITS-1 ne portent qu'une texture
-   liée, que seul un programme GLSL lit (sampler* dont la valeur est l'unité).
+   liée, qu'un programme GLSL lit (sampler* dont la valeur est l'unité), ou
+   un programme ARB de fragments si QGPU_CAP_ARB16 est annoncé.
    C'est GL_MAX_TEXTURE_IMAGE_UNITS ; GL_MAX_TEXTURE_COORDS reste
    QGPU_MAX_UNITS. DarkPlaces lie ses cartes de lumière en 9. */
 #define QGPU_MAX_IMAGE_UNITS    16
@@ -472,6 +483,7 @@
 #define QGPU_OP_PROG_BIND       0x0073  /* [cible, id | QGPU_PROG_NONE] */
 #define QGPU_OP_PROG_ENV        0x0074  /* [cible, premier, n, off] n × 4 flottants */
 #define QGPU_OP_PROG_LOCAL      0x0075  /* [id, premier, n, off] n × 4 flottants */
+#define QGPU_OP_PROG_GETINFO    0x007C  /* [id, pname, off] résultat u32 BE */
 /* v21 : programmes GLSL (cf. la section v21 ci-dessous) */
 #define QGPU_OP_GLSL_SOURCE     0x0076  /* [id, étage, len, off] texte GLSL */
 #define QGPU_OP_GLSL_ATTRIB     0x0077  /* [id, emplacement, len, off] nom */
@@ -530,6 +542,7 @@
 #define QGPU_LEN_PROG           2           /* DESTROY */
 #define QGPU_LEN_PROG_BIND      3
 #define QGPU_LEN_PROG_PARAMS    5           /* ENV et LOCAL */
+#define QGPU_LEN_PROG_GETINFO   4
 #define QGPU_LEN_GLSL_SOURCE    5           /* v21 */
 #define QGPU_LEN_GLSL_ATTRIB    5
 #define QGPU_LEN_GLSL_UNIFORM   7
@@ -1754,6 +1767,20 @@
  */
 #define QGPU_PT_VERTEX          0x8620  /* GL_VERTEX_PROGRAM_ARB */
 #define QGPU_PT_FRAGMENT        0x8804  /* GL_FRAGMENT_PROGRAM_ARB */
+
+/* PROG_GETINFO : objet ARB existant, compilé, non cassé ; résultat u32 BE
+   à off aligné sur 4, fenêtre de 4 octets dans BAR0. Aucun octet écrit en
+   erreur. Les valeurs sont celles du programme hôte (réécrit si nécessaire),
+   sans estimation ni substitution. PROG_STRING doit précéder la requête ;
+   aucun dessin ou PROG_BIND n'est requis. BAD_ARG : objet/pname invalide,
+   GLSL, programme sans texte ou refusé ; OOB : fenêtre invalide ; BACKEND :
+   capacité absente ou erreur du pilote hôte.
+   [B] Khronos ARB_vertex_program rev. 46, §6.1.12 ; ARB_fragment_program
+   rev. 28, §6.1.12 (registry.khronos.org/OpenGL/extensions/ARB/).
+   Pnames acceptés : 0x88a2 (native instructions), 0x88a6 (temporaries),
+   0x88aa (parameters), 0x88ae (attribs), 0x88b6 (under native limits) ;
+   VP seulement : 0x88b2 (address registers) ; FP seulement :
+   0x8808 (native ALU), 0x8809 (native TEX), 0x880a (native indirections). */
 
 /* ── v21 : programmes GLSL (OpenGL 2.0 / ARB_shader_objects) ─────────────────
  *

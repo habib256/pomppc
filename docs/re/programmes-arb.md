@@ -104,9 +104,14 @@ et 128 pour les fragments (`0x2148c`).
 
 Les plafonds lus dans le bloc Apple sont nuls dans la configuration observée
 (`capacites-glengine.md` §4). Le plugin renseigne les plafonds ARB dans
-`caps_extensions` quand l'hôte tient les programmes ARB. Pour une requête de
-compteur, `pp_getinfo` remplace la poignée POMPPC par celle du pilote Apple
-et lui transmet le `pname` d'origine. `GL_ARB_fragment_program` est le bit 15 de `cfg+0x124`
+`caps_extensions` quand l'hôte tient les programmes ARB. Depuis le 05/12, avec
+`QGPU_CAP_PROG_GETINFO`, `pp_getinfo` compile le texte à la première requête
+et rapporte le compteur natif du programme hôte via `PROG_GETINFO`, avant
+tout dessin. Sans cette capacité, il transmet toujours au pilote Apple.
+[C] Le pilote GeForce3 à `0x6cfec..0x6d01c` rend zéro sans compilé ;
+GLEngine à `0x216f4..0x2171c` transmet le pname et un pointeur u32, mais
+ignore le retour du pilote. Le plugin suit cette convention, sans inventer
+de compte positif. `GL_ARB_fragment_program` est le bit 15 de `cfg+0x124`
 (`version-extensions.md` §4) ; le rendu d'Apple ne l'annonce pas et **ignore
 en silence** `glEnable(GL_FRAGMENT_PROGRAM_ARB)` (scène `gltest arbfp` avec
 `POMPPC_GL_DISABLE=1` : couleur du pipeline fixe, aucune erreur GL). Colin

@@ -467,7 +467,8 @@ long gldInitializeLibrary(long a, long b, long c, long d, long e, long f, long g
     r = FWD8(GLD_InitializeLibrary);
     /* 29/10 (Quartz Extreme, P2) : services d'OpenGL.framework passés par
        GLEngine (_glepValidatePlugin) — d = glcDoNonSimpleFlush,
-       e = glcBindSurface, a[c] = service de notre accélérateur */
+       e = glcBindSurface ; c est le masque des écrans de notre accélérateur,
+       a la table des services par écran (docs/re/accelerateur-iokit.md §4). */
     if (!second_copy)
         pomppc_set_glc((unsigned long)a, (unsigned long)c, (unsigned long)d, (unsigned long)e);
     if (!second_copy) {
@@ -514,6 +515,7 @@ long gldGetRendererInfo(unsigned char *info, long mask, long c, long d, long e, 
 long gldChoosePixelFormat(long a, long b, long c, long d, long e, long f, long g, long h)
 {
     long r;
+    const long *attrs = (const long *)b;
     /* gliChoosePixelFormat (GLEngine) ne passe que a et b : le reste est
        ce qui traînait dans les registres (relevé du 28/10) */
     pomppc_log("gldChoosePixelFormat(%08lx %08lx)\n", a, b);
@@ -535,7 +537,7 @@ long gldChoosePixelFormat(long a, long b, long c, long d, long e, long f, long g
         r = FWD8(GLD_ChoosePixelFormat);
     }
     if (r == 0 && a)
-        pomppc_patch_pixel_list(*(void **)a);
+        pomppc_patch_pixel_list(*(void **)a, attrs);
     pomppc_log("  -> %ld\n", r);
     /* 28/10 (Quartz Extreme) : chaque format rendu, 0x34 octets — le
        compositeur du WindowServer en lit +08, +10, +18, +1c, +22 et +30 */
@@ -558,6 +560,8 @@ long gldChoosePixelFormat(long a, long b, long c, long d, long e, long f, long g
 long gldDestroyPixelFormat(long a, long b, long c, long d, long e, long f, long g, long h)
 {
     pomppc_log("gldDestroyPixelFormat(%08lx)\n", a);
+    /* [C] GLDriver Tiger 0x499c..0x49cc : vérifie non NULL puis free(a),
+       sans lire les champs. Le masque public ne demande pas de restauration. */
     pomppc_unpatch_pixel_list((void *)a);
     return FWD8(GLD_DestroyPixelFormat);
 }
@@ -565,9 +569,16 @@ long gldDestroyPixelFormat(long a, long b, long c, long d, long e, long f, long 
 long gldCreateContext(long a, long b, long c, long d, long e, long f, long g, long h)
 {
     long r;
+    unsigned long display_mask = b ? GLD_U32((void *)b, POMPPC_PF_DISPLAY_MASK) : 0;
+    /* [C] GLDriver Tiger gldCreateContext 0x1d58..0x20b0 et son validateur
+       0x49d0..0x4b20 ne lisent pas le masque +0x30. Le conserver tel quel :
+       CGL copie les formats et ne garde pas l'adresse de la liste de Choose.
+       Ne pas le recalculer au retour (un masque explicite peut être réduit). */
     pomppc_unpatch_pixel_format((void *)b);
     r = FWD8(GLD_CreateContext);
     pomppc_patch_pixel_format((void *)b);
+    if (b)
+        GLD_U32((void *)b, POMPPC_PF_DISPLAY_MASK) = display_mask;
     pomppc_log("gldCreateContext(%08lx %08lx %08lx %08lx %08lx %08lx %08lx) -> %ld ctx %08lx\n",
                a, b, c, d, e, f, g, r, a ? *(long *)a : 0);
     /* 5ᵉ argument = bloc de configuration (docs/re/capacites-glengine.md §4) :
@@ -661,7 +672,9 @@ long gldAttachDrawable(long a, long b, long c, long d, long e, long f, long g, l
         r = pomppc_attach_fullscreen((void *)a);
         if (r >= 0 && r <= 3)
             pomppc_ws_region((void *)a, (const unsigned long *)c);
-    } else if (b == 54)
+    } else if (b == 90)
+        r = pomppc_attach_pbuffer((void *)a, (const void *)c);
+    else if (b == 54)
         r = pomppc_attach_fullscreen((void *)a);
     else if (b == 80 && (r = pomppc_qe_attach((void *)a, (const unsigned long *)c)) != -1)
         b = 54;                         /* QE P2 : tampon privé, comme le plein écran */

@@ -568,6 +568,9 @@ PY
 then ok "GLD_LIST alignée sur le générateur"; else ko "GLD_LIST de pomppc_gld.h désalignée"; fi
 
 echo
+if python3 tests/pbuffer_registry_test.py; then ok "registre pbuffer : durée de vie et quotas"
+else ko "registre pbuffer : durée de vie et quotas"; fi
+
 echo "=== 5 quinquies. démarrage de POMPPC.app ==="
 if [ "$(uname -s)" = Darwin ]; then
   if ./tests/app_wizard_test.sh >/dev/null 2>&1; then ok "démarrage de POMPPC.app"

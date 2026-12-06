@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-or-later */
 /* Copyright (c) 2026 VERHILLE Arnaud */
-/* Sonde Core Image Tiger : citest gl|cpu identity|invert|sepia|blur sortie.ppm
+/* Sonde Core Image Tiger : citest gl|cpu|quartz identity|invert|sepia|blur|composite sortie.ppm
  * [B] Apple QTCarbonCoreImage101 (2006), CIDraw.m : contexte CGL et drawImage.
  * [B] SDK 10.4u, CIImage.h : imageWithBitmapData, pixels premultiplies.
  * Le renderer GL et les compteurs du plugin doivent etre controles separement :
@@ -16,6 +16,7 @@
 
 enum { W = 128, H = 96 };
 static unsigned char source[W * H * 4], pixels[W * H * 4];
+static unsigned char background[W * H * 4];
 
 static int save_ppm(const char *path, int cpu)
 {
@@ -43,17 +44,18 @@ int main(int argc, char **argv)
     CIImage *input, *output;
     CIFilter *filter;
     long count;
-    int x, y, cpu, rc = 1;
+    int x, y, cpu, quartz, rc = 1;
     void *backing = NULL;
-    CGLPixelFormatAttribute attrs[] = { kCGLPFAOffScreen,
-        kCGLPFAColorSize, 32, kCGLPFAAlphaSize, 8, 0 };
+    CGLPixelFormatAttribute attrs[8] = { kCGLPFAOffScreen,
+        kCGLPFAColorSize, 32, kCGLPFAAlphaSize, 8, 0, 0, 0 };
     NSMutableDictionary *options;
     setbuf(stdout, NULL);
-    if (argc != 4 || (strcmp(argv[1], "cpu") && strcmp(argv[1], "gl"))) {
-        fprintf(stderr, "usage: citest gl|cpu identity|invert|sepia|blur sortie.ppm\n");
+    if (argc != 4 || (strcmp(argv[1], "cpu") && strcmp(argv[1], "gl") && strcmp(argv[1], "quartz"))) {
+        fprintf(stderr, "usage: citest gl|cpu|quartz identity|invert|sepia|blur|composite sortie.ppm\n");
         rc = 2; goto done;
     }
     cpu = !strcmp(argv[1], "cpu");
+    quartz = !strcmp(argv[1], "quartz");
     /* Motif asymetrique opaque : detecte aussi inversion et permutation RGBA. */
     for (y = 0; y < H; ++y) for (x = 0; x < W; ++x) {
         unsigned char *p = source + (y * W + x) * 4;
@@ -61,6 +63,30 @@ int main(int argc, char **argv)
         p[2] = y < H / 2 ? 50 : 210;
         p[3] = ((x / 16 + y / 16) & 1) ? 190 : 20;
         p[0] = 255;
+    }
+    if (!strcmp(argv[2], "composite")) {
+        /* [B] SDK 10.4u CIImage.h : kCIFormatARGB8 exige des composantes
+           premultipliees. Bandes transparentes/opaques et rampe asymetrique
+           eprouvent source-over, ordre des entrees et orientation. Le fond
+           opaque rend les sorties PPM comparables sans perdre leur alpha.
+           [F] Cette scene sollicite la composition ; seuls les compteurs
+           et traces peuvent prouver l'emploi du blending GL de la classe 5. */
+        for (y = 0; y < H; ++y) for (x = 0; x < W; ++x) {
+            unsigned char *p = source + (y * W + x) * 4;
+            unsigned char *b = background + (y * W + x) * 4;
+            unsigned a = x < 17 ? 0 : x >= 103 ? 255 :
+                         24 + ((x * 3 + y * 5) % 208);
+            int c;
+            if (y >= 19 && y < 37 && x >= 41 && x < 79) a = 128;
+            p[0] = (unsigned char)a;
+            for (c = 1; c < 4; ++c)
+                p[c] = (unsigned char)((p[c] * a + 127) / 255);
+            b[0] = 255;
+            b[1] = y < 29 ? 15 : 175;
+            b[2] = ((x / 13 + y / 23) & 1) ? 205 : 75;
+            b[3] = x < 71 ? 235 : 45;
+        }
+        printf("COMPOSITE source=ARGB8-premultiplied alpha=0..255 background=opaque\n");
     }
     options = [NSMutableDictionary dictionaryWithObjectsAndKeys:
         (id)cs, kCIContextWorkingColorSpace, (id)cs, kCIContextOutputColorSpace, nil];
@@ -70,16 +96,32 @@ int main(int argc, char **argv)
     if (getenv("CITEST_REQUIRED_SPEED"))
         [options setObject:[NSNumber numberWithInt:atoi(getenv("CITEST_REQUIRED_SPEED"))]
             forKey:@"required_speed"];
-    if (cpu) {
+    if (cpu || quartz) {
         NSMutableDictionary *soft = [NSMutableDictionary dictionaryWithDictionary:options];
-        [soft setObject:[NSNumber numberWithBool:YES] forKey:kCIContextUseSoftwareRenderer];
+        if (cpu) [soft setObject:[NSNumber numberWithBool:YES] forKey:kCIContextUseSoftwareRenderer];
         bitmap = CGBitmapContextCreate(pixels, W, H, 8, W * 4, cs, kCGImageAlphaPremultipliedLast);
         if (!bitmap) { fprintf(stderr, "CGBitmapContextCreate failed\n"); goto done; }
         ci = [CIContext contextWithCGContext:bitmap options:soft];
     } else {
         const char *renderer, *version, *required;
-        CGLError err = CGLChoosePixelFormat(attrs, &pf, &count);
+        unsigned long requested_mask = 0;
+        long mask_before = 0;
+        CGLError err;
+        /* [B] SDK 10.4u, CGDirectDisplay.h : masque OpenGL de l'écran réel.
+           CITEST_SCREEN_MASK=1 demande un format accéléré de cet écran,
+           puis lui attache le bitmap avec CGLSetOffScreen. Le profil normal
+           demande OffScreen ; CGL peut alors publier un masque nul. */
+        if (getenv("CITEST_SCREEN_MASK")) {
+            requested_mask = CGDisplayIDToOpenGLDisplayMask(CGMainDisplayID());
+            if (!requested_mask) { fprintf(stderr, "écran principal sans masque GL\n"); goto done; }
+            attrs[0] = kCGLPFAAccelerated;
+            attrs[5] = kCGLPFADisplayMask;
+            attrs[6] = (CGLPixelFormatAttribute)requested_mask;
+        }
+        err = CGLChoosePixelFormat(attrs, &pf, &count);
         if (err || !pf) { fprintf(stderr, "CGLChoosePixelFormat: %d\n", err); goto done; }
+        err = CGLDescribePixelFormat(pf, 0, kCGLPFADisplayMask, &mask_before);
+        if (err) { fprintf(stderr, "CGLDescribePixelFormat mask: %d\n", err); goto done; }
         err = CGLCreateContext(pf, NULL, &gl);
         if (err || !gl) { fprintf(stderr, "CGLCreateContext: %d\n", err); goto done; }
         backing = calloc(W * H, 4);
@@ -89,9 +131,41 @@ int main(int argc, char **argv)
         err = CGLSetCurrentContext(gl);
         if (err) { fprintf(stderr, "CGLSetCurrentContext: %d\n", err); goto done; }
         {
-            long mask = 0;
-            CGLDescribePixelFormat(pf, 0, kCGLPFADisplayMask, &mask);
-            printf("DISPLAY_MASK=%lx\n", mask);
+            CGLRendererInfoObj ri = NULL;
+            long mask = 0, pfid = 0, nr = 0, i, vram = 0;
+            int found = 0;
+            err = CGLDescribePixelFormat(pf, 0, kCGLPFADisplayMask, &mask);
+            printf("DISPLAY_MASK=%lx BEFORE_CREATE=%lx REQUESTED=%lx\n", mask, mask_before, requested_mask);
+            if (err || (requested_mask && (mask != mask_before || !mask ||
+                ((unsigned long)mask & ~requested_mask)))) {
+                fprintf(stderr, "masque du format nul, changé ou hors demande\n"); goto done;
+            }
+            if (!mask) {
+                printf("VRAM_DIAGNOSTIC=masque nul du format hors écran, aucune requête renderer\n");
+            } else {
+                err = CGLDescribePixelFormat(pf, 0, kCGLPFARendererID, &pfid);
+                if (!err)
+                    err = CGLQueryRendererInfo((unsigned long)mask, &ri, &nr);
+                if (err || !ri) {
+                    printf("VRAM_DIAGNOSTIC=requête renderer indisponible erreur=%d\n", err);
+                } else for (i = 0; i < nr; ++i) {
+                    long rid = 0, accelerated = 0, bytes = 0;
+                    if (CGLDescribeRenderer(ri, i, kCGLRPRendererID, &rid) ||
+                        CGLDescribeRenderer(ri, i, kCGLRPAccelerated, &accelerated) ||
+                        CGLDescribeRenderer(ri, i, kCGLRPVideoMemory, &bytes))
+                        continue;
+                    printf("RENDERER_INFO id=%lx accelerated=%ld vram=%ld\n", rid, accelerated, bytes);
+                    /* Les huit bits bas distinguent les formats d'un renderer. */
+                    if ((rid & 0x00ffff00L) == (pfid & 0x00ffff00L) && accelerated && bytes > 0) {
+                        found = 1; vram = bytes;
+                    }
+                }
+                if (ri) CGLDestroyRendererInfo(ri);
+                if (!found && requested_mask) {
+                    fprintf(stderr, "renderer du format sans VRAM accélérée\n"); goto done;
+                }
+                printf("PIXELFORMAT_RENDERER=%lx VRAM=%ld\n", pfid, vram);
+            }
         }
         renderer = (const char *)glGetString(GL_RENDERER);
         version = (const char *)glGetString(GL_VERSION);
@@ -128,18 +202,27 @@ int main(int argc, char **argv)
         if (!strcmp(argv[2], "invert")) name = @"CIColorInvert";
         if (!strcmp(argv[2], "sepia")) name = @"CISepiaTone";
         if (!strcmp(argv[2], "blur")) name = @"CIGaussianBlur";
+        if (!strcmp(argv[2], "composite")) name = @"CISourceOverCompositing";
         if (!name) { fprintf(stderr, "scene inconnue\n"); rc = 2; goto done; }
         filter = [CIFilter filterWithName:name];
         if (!filter) { fprintf(stderr, "filtre absent\n"); goto done; }
         [filter setDefaults];
         [filter setValue:input forKey:@"inputImage"];
+        if (!strcmp(argv[2], "composite")) {
+            CIImage *back = [CIImage imageWithBitmapData:
+                [NSData dataWithBytes:background length:sizeof(background)]
+                bytesPerRow:W * 4 size:CGSizeMake(W, H)
+                format:kCIFormatARGB8 colorSpace:cs];
+            if (!back) { fprintf(stderr, "CIImage background nil\n"); goto done; }
+            [filter setValue:back forKey:@"inputBackgroundImage"];
+        }
         if (!strcmp(argv[2], "blur")) [filter setValue:[NSNumber numberWithFloat:3] forKey:@"inputRadius"];
         output = [filter valueForKey:@"outputImage"];
         if (!output) { fprintf(stderr, "outputImage nil\n"); goto done; }
     }
     printf("DRAW mode=%s scene=%s\n", argv[1], argv[2]);
     [ci drawImage:output atPoint:CGPointZero fromRect:CGRectMake(0, 0, W, H)];
-    if (cpu) CGContextFlush(bitmap);
+    if (cpu || quartz) CGContextFlush(bitmap);
     else {
         GLenum err;
         glFinish(); glPixelStorei(GL_PACK_ALIGNMENT, 1);
@@ -147,7 +230,7 @@ int main(int argc, char **argv)
         err = glGetError();
         if (err) { fprintf(stderr, "GL error after CI: 0x%lx\n", (unsigned long)err); goto done; }
     }
-    rc = save_ppm(argv[3], cpu);
+    rc = save_ppm(argv[3], cpu || quartz);
     printf("RESULT rc=%d\n", rc);
 done:
     /* Les objets CI peuvent retenir le contexte GL jusqu'au drainage. */

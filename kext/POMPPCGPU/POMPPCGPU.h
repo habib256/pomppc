@@ -168,6 +168,12 @@ public:
                                      const IOAccelBounds * rects, UInt32 nrects);
     void             dropSurfaceShape(void * client);
     IOReturn         presentSurface(UInt32 sid, UInt32 * nonsimple);
+    IOReturn         publishPBuffer(void * owner, task_t task, UInt32 sid,
+                                    IOMemoryDescriptor * memory, UInt32 w, UInt32 h,
+                                    int * slot);
+    IOReturn         lookupPBuffer(task_t task, UInt32 sid, IOMemoryDescriptor ** memory,
+                                   UInt32 * w, UInt32 * h, int * slot);
+    void             releasePBuffer(void * owner, int slot);
     virtual void     free(void);
 
 private:
@@ -184,6 +190,15 @@ private:
     };
     Shape            fShapes[POMPPC_MAX_EXPORTS];
     IOLock *         fLock;
+    struct PBuffer {
+        void * owner;                 /* nul : génération retirée du registre */
+        task_t task;
+        UInt32 sid, refs, width, height;
+        IOMemoryDescriptor * memory;   /* retenu jusqu'au dernier client */
+    };
+    enum { kPBufferSlots = 64 };
+    PBuffer          fPBuffers[kPBufferSlots];
+    UInt32           fPBufferBytes;     /* inclut les générations encore mappées */
     POMPPCExport     fExports[POMPPC_MAX_EXPORTS];
     UInt32           fExportSeq;
     UInt32           fFlushErrs;
@@ -203,6 +218,7 @@ class POMPPCSurfaceClient : public IOUserClient
 public:
     bool             initWithFramebuffer(task_t owningTask, IOFramebuffer * fb);
     virtual void     free(void);
+    virtual IOService * getService(void);
     virtual IOReturn clientClose(void);
     virtual IOExternalMethod * getTargetAndMethodForIndex(IOService ** target,
                                                           UInt32 index);
@@ -228,6 +244,8 @@ public:
 private:
     void     note(UInt32 index);
     IOReturn shape(IOAccelDeviceRegion * rgn, IOByteCount size);
+    IOReturn makePBuffer(const IOAccelBounds * bounds); /* sous fSurfaceLock */
+    void     dropPBuffer(void);                       /* sous fSurfaceLock */
     IOFramebuffer * fFB;            /* retenu */
     IOMemoryMap *   fMap;           /* VRAM dans la tâche cliente */
     task_t          fTask;
@@ -236,6 +254,13 @@ private:
     IOAccelBounds   fRects[POMPPC_MAX_RECTS];   /* région visible (forme), P2 */
     UInt32          fNRects;
     UInt32          fCalls[kIOAccelNumSurfaceMethods];
+    IOLock *        fSurfaceLock;
+    IOMemoryDescriptor * fPBMemory;
+    IOMemoryMap *   fPBMap;
+    POMPPCAccelerator * fPBAccel;  /* retenu tant qu'une entrée est pincée */
+    int             fPBSlot;
+    UInt32          fPBWidth, fPBHeight;
+    bool            fPBOnly, fPBOwner, fClosed;
 };
 
 class POMPPCGAClient : public IOUserClient
